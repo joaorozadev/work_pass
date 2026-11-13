@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.router import api_router
 from app.core.config import settings
 from app.core.database import check_database_health, get_db_session
 
@@ -24,6 +25,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    application.include_router(api_router, prefix=settings.api_v1_prefix)
 
     @application.get("/health", tags=["Saude"])
     async def healthcheck(

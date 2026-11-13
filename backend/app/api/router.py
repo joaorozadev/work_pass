@@ -1,0 +1,8 @@
+"""Agregador de routers da versao v1 da API."""
+
+from fastapi import APIRouter
+
+from app.api.routes.master_profiles import router as master_profiles_router
+
+api_router = APIRouter()
+api_router.include_router(master_profiles_router)
