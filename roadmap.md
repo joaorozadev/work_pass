@@ -7,17 +7,17 @@
 ## Fase 1 — Fundação, PostgreSQL 16 e Perfil Mestre
 **Objetivo:** Infraestrutura local rodando com banco de dados pronto, API base e cadastro/importação do Currículo Mestre.
 
-- [ ] **Infraestrutura & Configuração:**
-  - [ ] Subir container `workpass_postgres` (`pgvector/pgvector:pg16`) na porta `5435` via `docker compose up -d`.
-  - [ ] Inicializar projeto Python (`backend/pyproject.toml`) com FastAPI, SQLAlchemy 2.0 Async, `asyncpg`, Pydantic v2 e Alembic.
-  - [ ] Inicializar projeto Frontend (`frontend/`) com React, TypeScript, Vite, Tailwind CSS e `lucide-react`.
-- [ ] **Modelagem & Migrações Alembic:**
-  - [ ] Criar os 5 modelos canônicos em `backend/app/models/`: `MasterProfile`, `JobPosting`, `Application`, `TailoredResume`, `EmailEvent`.
-  - [ ] Gerar e aplicar a primeira migração Alembic (`alembic upgrade head`).
-- [ ] **Módulo de Perfil Mestre:**
-  - [ ] Endpoints REST para criar, editar e consultar o `MasterProfile`.
-  - [ ] Importador automático de currículo atual (upload PDF/DOCX via `pdfplumber`/`python-docx` -> extração estruturada para revisão).
-  - [ ] Tela Frontend **Perfil Mestre** em PT-BR para manter experiências, projetos, formação, links e skills reais.
+- [x] **Infraestrutura & Configuração:**
+  - [x] Subir container `workpass_postgres` (`pgvector/pgvector:pg16`) na porta `5435` via `docker compose up -d` (mais `workpass_postgres_test` isolado na porta `5436`).
+  - [x] Inicializar projeto Python (`backend/pyproject.toml` com `uv`) com FastAPI, SQLAlchemy 2.0 Async, `asyncpg`, Pydantic v2 e Alembic.
+  - [x] Inicializar projeto Frontend (`frontend/`) com React, TypeScript, Vite, Tailwind CSS e `lucide-react`.
+- [x] **Modelagem & Migrações Alembic:**
+  - [x] Criar os 5 modelos canônicos em `backend/app/models/`: `MasterProfile`, `JobPosting`, `Application`, `TailoredResume`, `EmailEvent`.
+  - [x] Gerar e aplicar a primeira migração Alembic (`alembic upgrade head`).
+- [x] **Módulo de Perfil Mestre:**
+  - [x] Endpoints REST para criar, editar, definir padrão, excluir e consultar múltiplos `MasterProfile` (ex.: *Backend* e *Dados*).
+  - [x] Importador automático de currículo atual (upload PDF/DOCX via `pdfplumber`/`python-docx` -> extração estruturada determinística para revisão).
+  - [x] Tela Frontend **Perfil Mestre** em PT-BR (sem emojis) para manter experiências, projetos, formação, links e skills reais.
 
 ---
 

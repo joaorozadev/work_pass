@@ -6,12 +6,12 @@ const BRT_TIMEZONE = "America/Sao_Paulo";
 
 export function formatDateTimeBRT(isoUtcDate: string | null | undefined): string {
   if (!isoUtcDate) {
-    return "Nao informado";
+    return "Não informado";
   }
 
   const parsed = new Date(isoUtcDate);
   if (Number.isNaN(parsed.getTime())) {
-    return "Data invalida";
+    return "Data inválida";
   }
 
   return new Intl.DateTimeFormat("pt-BR", {
@@ -26,12 +26,12 @@ export function formatDateTimeBRT(isoUtcDate: string | null | undefined): string
 
 export function formatDateBRT(isoUtcDate: string | null | undefined): string {
   if (!isoUtcDate) {
-    return "Nao informado";
+    return "Não informado";
   }
 
   const parsed = new Date(isoUtcDate);
   if (Number.isNaN(parsed.getTime())) {
-    return "Data invalida";
+    return "Data inválida";
   }
 
   return new Intl.DateTimeFormat("pt-BR", {

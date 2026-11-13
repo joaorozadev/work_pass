@@ -1,0 +1,606 @@
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  AlertCircle,
+  Award,
+  Briefcase,
+  CheckCircle2,
+  Clock,
+  GraduationCap,
+  Loader2,
+  Save,
+  User,
+  Wrench,
+} from "lucide-react";
+import { EducationEditor } from "../components/master-profile/EducationEditor";
+import { ExperienceEditor } from "../components/master-profile/ExperienceEditor";
+import { ProfileSelectorBar } from "../components/master-profile/ProfileSelectorBar";
+import { ProjectsAndCertificationsEditor } from "../components/master-profile/ProjectsAndCertificationsEditor";
+import { ResumeImportModal } from "../components/master-profile/ResumeImportModal";
+import { SkillsEditor } from "../components/master-profile/SkillsEditor";
+import {
+  createMasterProfile,
+  deleteMasterProfile,
+  listMasterProfiles,
+  replaceMasterProfile,
+  setDefaultMasterProfile,
+} from "../services/masterProfiles";
+import {
+  createEmptyMasterProfilePayload,
+  type MasterProfileImportPreview,
+  type MasterProfilePayload,
+  type MasterProfileRead,
+} from "../types/masterProfile";
+import { formatDateTimeBRT } from "../utils/date";
+
+type EditorTab = "basic" | "experiences" | "education" | "skills" | "projects";
+
+function toPayload(profile: MasterProfileRead): MasterProfilePayload {
+  return {
+    profile_name: profile.profile_name,
+    target_role: profile.target_role,
+    is_default: profile.is_default,
+    full_name: profile.full_name,
+    email: profile.email,
+    phone: profile.phone,
+    location: profile.location,
+    linkedin_url: profile.linkedin_url,
+    github_url: profile.github_url,
+    portfolio_url: profile.portfolio_url,
+    base_summary: profile.base_summary,
+    experiences: profile.experiences,
+    education: profile.education,
+    skills: profile.skills,
+    projects: profile.projects,
+    certifications: profile.certifications,
+  };
+}
+
+export function MasterProfilePage() {
+  const [profiles, setProfiles] = useState<MasterProfileRead[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [isNewDraft, setIsNewDraft] = useState(false);
+  const [formState, setFormState] = useState<MasterProfilePayload>(() =>
+    createEmptyMasterProfilePayload("Backend"),
+  );
+  const [activeTab, setActiveTab] = useState<EditorTab>("basic");
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const selectedProfile =
+    !isNewDraft && selectedId
+      ? profiles.find((item) => item.id === selectedId) ?? null
+      : null;
+
+  useEffect(() => {
+    let active = true;
+    listMasterProfiles()
+      .then((loaded) => {
+        if (!active) {
+          return;
+        }
+        setProfiles(loaded);
+        if (loaded.length > 0) {
+          const preferred = loaded.find((item) => item.is_default) ?? loaded[0];
+          setSelectedId(preferred.id);
+          setIsNewDraft(false);
+          setFormState(toPayload(preferred));
+        } else {
+          setSelectedId(null);
+          setIsNewDraft(true);
+          setFormState(createEmptyMasterProfilePayload("Backend"));
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setFeedback({
+            kind: "error",
+            text:
+              err instanceof Error
+                ? err.message
+                : "Não foi possível carregar os Perfis Mestres.",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function updateForm(patch: Partial<MasterProfilePayload>) {
+    setFormState((prev) => ({ ...prev, ...patch }));
+    setHasUnsavedChanges(true);
+    setFeedback(null);
+  }
+
+  function handleSelectProfile(profile: MasterProfileRead) {
+    setSelectedId(profile.id);
+    setIsNewDraft(false);
+    setFormState(toPayload(profile));
+    setHasUnsavedChanges(false);
+    setFeedback(null);
+  }
+
+  function handleStartNewProfile() {
+    const existingNames = new Set(profiles.map((p) => p.profile_name.toLowerCase()));
+    const suggestedName = !existingNames.has("backend")
+      ? "Backend"
+      : !existingNames.has("dados")
+        ? "Dados"
+        : "";
+
+    setSelectedId(null);
+    setIsNewDraft(true);
+    setFormState(createEmptyMasterProfilePayload(suggestedName));
+    setActiveTab("basic");
+    setHasUnsavedChanges(true);
+    setFeedback(null);
+  }
+
+  function handleApplyImportDraft(preview: MasterProfileImportPreview) {
+    setSelectedId(null);
+    setIsNewDraft(true);
+    setFormState({
+      ...preview.profile_draft,
+      is_default: profiles.length === 0,
+    });
+    setActiveTab("basic");
+    setHasUnsavedChanges(true);
+    setFeedback({
+      kind: "success",
+      text: "Rascunho carregado do currículo. Revise os campos e clique em Salvar Perfil Mestre.",
+    });
+  }
+
+  function validateBeforeSubmit(): string | null {
+    if (
+      !formState.profile_name.trim() ||
+      !formState.full_name.trim() ||
+      !formState.email.trim() ||
+      !formState.phone.trim() ||
+      !formState.location.trim()
+    ) {
+      setActiveTab("basic");
+      return "Preencha os campos obrigatórios: Nome do perfil, Nome completo, E-mail, Telefone e Localização.";
+    }
+
+    for (let i = 0; i < formState.experiences.length; i += 1) {
+      const exp = formState.experiences[i];
+      if (!exp.role.trim() || !exp.company.trim() || !exp.start_date.trim()) {
+        setActiveTab("experiences");
+        return `Experiência #${i + 1}: preencha Cargo, Empresa e Data de Início.`;
+      }
+    }
+
+    for (let i = 0; i < formState.education.length; i += 1) {
+      const edu = formState.education[i];
+      if (!edu.institution.trim() || !edu.degree.trim()) {
+        setActiveTab("education");
+        return `Formação #${i + 1}: preencha Instituição e Grau.`;
+      }
+    }
+
+    for (let i = 0; i < formState.projects.length; i += 1) {
+      if (!formState.projects[i].name.trim()) {
+        setActiveTab("projects");
+        return `Projeto #${i + 1}: informe o Nome do projeto.`;
+      }
+    }
+
+    for (let i = 0; i < formState.certifications.length; i += 1) {
+      if (!formState.certifications[i].name.trim()) {
+        setActiveTab("projects");
+        return `Certificação #${i + 1}: informe o Nome da certificação.`;
+      }
+    }
+
+    return null;
+  }
+
+  async function handleSave(event: FormEvent) {
+    event.preventDefault();
+    const validationError = validateBeforeSubmit();
+    if (validationError) {
+      setFeedback({ kind: "error", text: validationError });
+      return;
+    }
+
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const saved = isNewDraft || !selectedId
+        ? await createMasterProfile(formState)
+        : await replaceMasterProfile(selectedId, formState);
+
+      const refreshed = await listMasterProfiles();
+      setProfiles(refreshed);
+      setSelectedId(saved.id);
+      setIsNewDraft(false);
+      setFormState(toPayload(saved));
+      setHasUnsavedChanges(false);
+      setFeedback({
+        kind: "success",
+        text: `Perfil Mestre "${saved.profile_name}" salvo com sucesso.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Falha ao salvar o Perfil Mestre.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleSetDefault(profileId: string) {
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const updated = await setDefaultMasterProfile(profileId);
+      const refreshed = await listMasterProfiles();
+      setProfiles(refreshed);
+      setSelectedId(updated.id);
+      setFormState(toPayload(updated));
+      setFeedback({
+        kind: "success",
+        text: `"${updated.profile_name}" agora é o perfil padrão.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Erro ao definir perfil padrão.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleDelete(profileId: string) {
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      await deleteMasterProfile(profileId);
+      const refreshed = await listMasterProfiles();
+      setProfiles(refreshed);
+      if (refreshed.length > 0) {
+        const next = refreshed.find((item) => item.is_default) ?? refreshed[0];
+        setSelectedId(next.id);
+        setIsNewDraft(false);
+        setFormState(toPayload(next));
+      } else {
+        setSelectedId(null);
+        setIsNewDraft(true);
+        setFormState(createEmptyMasterProfilePayload("Backend"));
+      }
+      setHasUnsavedChanges(false);
+      setFeedback({ kind: "success", text: "Perfil Mestre excluído." });
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Erro ao excluir o Perfil Mestre.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const totalSkillsCount =
+    formState.skills.languages.length +
+    formState.skills.frameworks.length +
+    formState.skills.databases.length +
+    formState.skills.devops.length +
+    formState.skills.tools.length +
+    formState.skills.soft_skills.length +
+    formState.skills.languages_spoken.length;
+
+  const tabs: { id: EditorTab; label: string; count?: number; icon: typeof User }[] = [
+    { id: "basic", label: "Dados Básicos e Resumo", icon: User },
+    {
+      id: "experiences",
+      label: "Experiências",
+      count: formState.experiences.length,
+      icon: Briefcase,
+    },
+    {
+      id: "education",
+      label: "Formação",
+      count: formState.education.length,
+      icon: GraduationCap,
+    },
+    { id: "skills", label: "Habilidades", count: totalSkillsCount, icon: Wrench },
+    {
+      id: "projects",
+      label: "Projetos e Certificações",
+      count: formState.projects.length + formState.certifications.length,
+      icon: Award,
+    },
+  ];
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-600">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        <span>Carregando Perfis Mestres...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <ProfileSelectorBar
+        profiles={profiles}
+        selectedProfileId={selectedId}
+        isNewDraft={isNewDraft}
+        isBusy={isSaving}
+        onSelectProfile={handleSelectProfile}
+        onStartNewProfile={handleStartNewProfile}
+        onOpenImportModal={() => setIsImportOpen(true)}
+        onSetDefault={handleSetDefault}
+        onDeleteProfile={handleDelete}
+      />
+
+      {feedback && (
+        <div
+          className={`mb-5 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${
+            feedback.kind === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-red-200 bg-red-50 text-red-800"
+          }`}
+        >
+          {feedback.kind === "success" ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          )}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSave} noValidate className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+          <div className="flex flex-wrap gap-1.5">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "bg-slate-900 text-white"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  {typeof tab.count === "number" && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] ${
+                        active ? "bg-slate-700 text-slate-100" : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-3">
+            {selectedProfile && (
+              <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                <Clock className="h-3.5 w-3.5" />
+                <span>Atualizado em {formatDateTimeBRT(selectedProfile.updated_at)}</span>
+              </span>
+            )}
+            {hasUnsavedChanges && (
+              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                Alterações não salvas
+              </span>
+            )}
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {isSaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <span>{isSaving ? "Salvando..." : "Salvar Perfil Mestre"}</span>
+            </button>
+          </div>
+        </div>
+
+        {activeTab === "basic" && (
+          <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Nome da trilha do perfil *
+                </label>
+                <input
+                  type="text"
+                  value={formState.profile_name}
+                  onChange={(e) => updateForm({ profile_name: e.target.value })}
+                  placeholder="Ex.: Backend ou Dados"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Cargo alvo principal
+                </label>
+                <input
+                  type="text"
+                  value={formState.target_role ?? ""}
+                  onChange={(e) => updateForm({ target_role: e.target.value || null })}
+                  placeholder="Ex.: Engenheiro Backend Python"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-end pb-2">
+                <label className="inline-flex items-center gap-2 text-sm font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={formState.is_default}
+                    onChange={(e) => updateForm({ is_default: e.target.checked })}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Definir como perfil padrão</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="grid gap-4 border-t border-slate-100 pt-5 md:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Nome completo *
+                </label>
+                <input
+                  type="text"
+                  value={formState.full_name}
+                  onChange={(e) => updateForm({ full_name: e.target.value })}
+                  placeholder="Seu nome completo"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">E-mail *</label>
+                <input
+                  type="email"
+                  value={formState.email}
+                  onChange={(e) => updateForm({ email: e.target.value })}
+                  placeholder="voce@exemplo.com"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Telefone *</label>
+                <input
+                  type="text"
+                  value={formState.phone}
+                  onChange={(e) => updateForm({ phone: e.target.value })}
+                  placeholder="(11) 99999-9999"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">Localização *</label>
+                <input
+                  type="text"
+                  value={formState.location}
+                  onChange={(e) => updateForm({ location: e.target.value })}
+                  placeholder="Ex.: São Paulo, SP"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">LinkedIn</label>
+                <input
+                  type="text"
+                  value={formState.linkedin_url ?? ""}
+                  onChange={(e) => updateForm({ linkedin_url: e.target.value || null })}
+                  placeholder="https://linkedin.com/in/..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">GitHub</label>
+                <input
+                  type="text"
+                  value={formState.github_url ?? ""}
+                  onChange={(e) => updateForm({ github_url: e.target.value || null })}
+                  placeholder="https://github.com/..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-700">Portfólio / Site</label>
+                <input
+                  type="text"
+                  value={formState.portfolio_url ?? ""}
+                  onChange={(e) => updateForm({ portfolio_url: e.target.value || null })}
+                  placeholder="https://..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Resumo Profissional Base
+                </label>
+                <textarea
+                  rows={4}
+                  value={formState.base_summary}
+                  onChange={(e) => updateForm({ base_summary: e.target.value })}
+                  placeholder="Descreva sua trajetória real e foco técnico para esta trilha..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "experiences" && (
+          <ExperienceEditor
+            experiences={formState.experiences}
+            onChange={(experiences) => updateForm({ experiences })}
+          />
+        )}
+
+        {activeTab === "education" && (
+          <EducationEditor
+            education={formState.education}
+            onChange={(education) => updateForm({ education })}
+          />
+        )}
+
+        {activeTab === "skills" && (
+          <SkillsEditor
+            skills={formState.skills}
+            onChange={(skills) => updateForm({ skills })}
+          />
+        )}
+
+        {activeTab === "projects" && (
+          <ProjectsAndCertificationsEditor
+            projects={formState.projects}
+            certifications={formState.certifications}
+            onProjectsChange={(projects) => updateForm({ projects })}
+            onCertificationsChange={(certifications) => updateForm({ certifications })}
+          />
+        )}
+      </form>
+
+      <ResumeImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        onApplyDraft={handleApplyImportDraft}
+      />
+    </div>
+  );
+}

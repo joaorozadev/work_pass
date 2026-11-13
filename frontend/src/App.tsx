@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  AlertCircle,
   Briefcase,
   CheckCircle2,
   Database,
@@ -8,8 +9,8 @@ import {
   Radar,
   Settings,
   UserCheck,
-  AlertCircle,
 } from "lucide-react";
+import { MasterProfilePage } from "./pages/MasterProfilePage";
 import { fetchApiHealth, type HealthResponse } from "./services/api";
 
 type NavSection = "master-profile" | "radar" | "studio" | "kanban" | "settings";
@@ -143,18 +144,14 @@ export default function App() {
         <div className="mx-auto max-w-5xl">
           <header className="mb-6 border-b border-slate-200 pb-4">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Perfil Mestre
+              Perfis Mestres
             </h1>
             <p className="mt-1 text-sm text-slate-600">
               Gerencie suas trilhas de currículo (ex.: Backend e Dados) como fonte única da verdade.
             </p>
           </header>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-            <p className="text-sm text-slate-600">
-              Estrutura base do WorkPass pronta. O editor completo de Perfis Mestres e o importador de PDF/DOCX serão acoplados nas próximas entregas da Fase 1.
-            </p>
-          </section>
+          <MasterProfilePage />
         </div>
       </main>
     </div>
