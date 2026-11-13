@@ -37,6 +37,7 @@ def _validate_isolated_test_db_url(raw_url: str) -> str:
 
 
 TEST_DB_URL = _validate_isolated_test_db_url(settings.test_database_url)
+settings.scheduler_enabled = False
 
 
 @pytest.fixture(scope="session", autouse=True)
