@@ -72,7 +72,7 @@ flowchart TB
 | **Banco de Dados** | **PostgreSQL 16 (`pgvector/pgvector:pg16`)** na porta `5435` (dev) e `5436` (teste isolado) | Suporta escritas concorrentes paralelas (Scraper + Worker IMAP + UI) via MVCC e `asyncpg` sem erros de `database is locked` do SQLite. Oferece `JSONB` com índices GIN, busca textual em Português (`tsvector`) e suporte nativo a vetores (`pgvector`). Container de testes efêmero (`tmpfs`) na porta `5436` garante isolamento físico de `workpass_db`. |
 | **Backend & ORM** | **Python 3.12+ (`uv`)**, **FastAPI**, **SQLAlchemy 2.0 Async (`Mapped[]`)**, **Alembic** | API assíncrona de alta performance, gerenciamento rápido via `uv`, tipagem forte com Pydantic v2 e evolução de schema versionada estritamente via Alembic. |
 | **Agendamento Background** | **APScheduler Async** embutido no FastAPI | Executa periodicamente a coleta de vagas e a leitura IMAP sem necessidade de subir containers extras de Redis + Celery. |
-| **Coleta de Vagas (BR)** | `python-jobspy` + `httpx` + `beautifulsoup4` | Combina `python-jobspy` (LinkedIn BR, Indeed BR, Glassdoor BR) com acesso direto ao portal da Gupy (sujeito a validação de endpoint/fallback), parsers leves para Programathor, Vagas.com e Inhire, além de extrator universal por URL/texto. |
+| **Coleta de Vagas (BR)** | `python-jobspy` + `httpx` + `beautifulsoup4` | Combina `python-jobspy` (`location="Brazil"`, `country_indeed="Brazil"`) para LinkedIn BR, Indeed BR e Glassdoor BR com coleta SSR/JSON em `portal.gupy.io`, endpoints públicos `api.inhire.app`, parsers leves HTML para Programathor e Vagas.com, e extrator universal por URL/texto. |
 | **Motor de IA (R$ 0)** | **Roteador Multi-Provider**: Google Gemini Free Tier (`gemini-3.6-flash`) -> Groq Free Tier (`llama-3.3-70b-versatile`) -> Ollama local | Custo zero com excelente fluência em PT-BR e baixa latência na nuvem gratuita, com fallback automático em caso de *rate limit* diário ou ausência de internet. |
 | **Geração de Documentos** | `pdfplumber` (importação), HTML/CSS + **WeasyPrint / Playwright** (PDF), `python-docx` (DOCX) | Evita instalações pesadas de LaTeX (~4 GB), produzindo PDFs/DOCXs de coluna única 100% legíveis por parsers ATS como a Gupy. |
 | **Rastreamento de E-mail** | `imaplib` (`IMAP4_SSL` em modo `readonly=True`) + Senha de App | Evita expiração semanal de tokens OAuth em modo de teste do Google Cloud, funciona em Gmail, Outlook e iCloud, e não modifica estado nem marca e-mails como lidos. |
@@ -178,10 +178,13 @@ Registra os retornos de processos seletivos capturados via IMAP para compor a ti
 ## 5. Especificação dos Motores Principais
 
 ### 5.1. Motor de Coleta Multi-Fonte Brasil (`services/collectors/`)
-1. **Gupy (`gupy_collector.py`)**: Consulta assíncrona via `httpx` na API JSON pública `https://portal.api.gupy.io/api/v1/jobs` filtrando por termos de busca, trabalho remoto e paginação, com respeito a *rate limit* e extração completa da descrição.
-2. **JobSpy (`jobspy_collector.py`)**: Executa `python-jobspy` com `country_indeed="Brazil"` para **LinkedIn BR, Indeed BR e Glassdoor BR**, controlando concorrência e cadência para preservar o IP residencial contra HTTP 429.
-3. **Parsers BR (`br_portals_collector.py`)**: Coletores dedicados e leves para **Programathor**, **Vagas.com** e **Inhire**.
-4. **Captura Universal (`url_extractor.py`)**: Endpoint que aceita uma URL avulsa (ou texto bruto colado da descrição da vaga), extrai título, empresa e requisitos e cria um registro `MANUAL_URL` pronto para cálculo de score e adaptação.
+1. **Gupy (`gupy_collector.py`)**: Consulta assíncrona via `httpx` no portal público de busca da Gupy (`https://portal.gupy.io/job-search/term=...`, extraindo o JSON estruturado de `__NEXT_DATA__` -> `initialJobList.data` e `/_next/data/.../pt/job-search/...json`, visto que o legado `portal.api.gupy.io/api/v1/jobs` foi descontinuado com HTTP 404).
+2. **JobSpy (`jobspy_collector.py`)**: Executa `python-jobspy` via `asyncio.to_thread` com `location="Brazil"`, `country_indeed="Brazil"` e `fetch_description=True` para **LinkedIn BR, Indeed BR e Glassdoor BR**, isolando falhas por site para preservar o IP residencial contra HTTP 429.
+3. **Parsers BR (`br_portals_collector.py`)**:
+   - **Programathor:** Parsing HTML de `https://programathor.com.br/jobs-<slug>` (e `/jobs`) + página de detalhe.
+   - **Vagas.com:** Parsing HTML de `https://www.vagas.com.br/vagas-de-<slug>` + página de detalhe.
+   - **InHire:** Consulta pública JSON em `https://api.inhire.app/job-posts/public/pages` com header `X-Tenant` para lista configurável de empresas BR (ex.: `olist`, `loggi`, `cora`, `dock`, `warren`, `celcoin`, `stone`).
+4. **Captura Universal (`url_extractor.py`)**: Endpoint que aceita uma URL avulsa (incluindo detecção dedicada para links `*.inhire.app`, `*.gupy.io`, Programathor, Vagas.com e JSON-LD genérico) ou texto bruto colado da descrição da vaga, criando um registro `MANUAL_URL` pronto para cálculo de score e adaptação.
 5. **Deduplicador (`deduplicator.py`)**: Gera `dedup_hash` normalizado (removendo acentos, pontuação e sufixos comuns de cargo/empresa) para evitar cards duplicados entre plataformas.
 
 ### 5.2. Motor ATS Determinístico & Adaptação Anti-Alucinação (`services/ats_scorer.py`, `services/tailor_service.py`)

@@ -36,6 +36,25 @@ class Settings(BaseSettings):
     resumes_output_dir: str = "./data/resumes"
     max_resume_upload_bytes: int = 5 * 1024 * 1024
 
+    scheduler_enabled: bool = True
+    scrape_sync_interval_hours: int = 6
+    default_search_country: str = "Brazil"
+    default_search_terms: list[str] = Field(
+        default_factory=lambda: ["Python Backend", "Engenheiro de Dados"]
+    )
+    inhire_tenants: list[str] = Field(
+        default_factory=lambda: [
+            "olist",
+            "loggi",
+            "cora",
+            "dock",
+            "warren",
+            "celcoin",
+            "stone",
+        ]
+    )
+    collector_http_timeout_seconds: float = 20.0
+
     @property
     def resumes_output_path(self) -> Path:
         """Retorna o diretorio de saida para curriculos exportados."""
