@@ -3,42 +3,7 @@ import type {
   MasterProfilePayload,
   MasterProfileRead,
 } from "../types/masterProfile";
-import { API_V1_BASE_URL } from "./api";
-
-interface ValidationIssue {
-  loc?: (string | number)[];
-  msg?: string;
-}
-
-async function parseErrorMessage(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as {
-      detail?: string | ValidationIssue[];
-    };
-    if (typeof body.detail === "string" && body.detail.trim()) {
-      return body.detail;
-    }
-    if (Array.isArray(body.detail) && body.detail.length > 0) {
-      return body.detail
-        .map((issue) => {
-          const field = issue.loc?.slice(1).join(".") || "campo";
-          return `${field}: ${issue.msg ?? "valor inválido"}`;
-        })
-        .join(" | ");
-    }
-  } catch {
-    // Fallback para resposta sem corpo JSON
-  }
-  return `Erro na requisição (HTTP ${response.status}).`;
-}
-
-async function requestJson<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, init);
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
-  return (await response.json()) as T;
-}
+import { API_V1_BASE_URL, parseErrorMessage, requestJson } from "./api";
 
 export function listMasterProfiles(): Promise<MasterProfileRead[]> {
   return requestJson<MasterProfileRead[]>(`${API_V1_BASE_URL}/master-profiles`);

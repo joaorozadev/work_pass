@@ -24,18 +24,18 @@
 ## Fase 2 — Coletor de Vagas Brasil e Score ATS Determinístico
 **Objetivo:** Buscar vagas automaticamente nos principais portais do Brasil e ranqueá-las por aderência real sem gastar cota de IA.
 
-- [ ] **Coletores Multi-Fonte Brasil (`backend/app/services/collectors/`):**
-  - [ ] Integrador direto com API JSON pública da **Gupy**.
-  - [ ] Wrapper assíncrono com controle de rate limit para **`python-jobspy`** (**LinkedIn BR, Indeed BR, Glassdoor BR**).
-  - [ ] Parsers leves para **Programathor, Vagas.com e Inhire**.
-  - [ ] Extrator universal por URL ou texto colado manualmente (`MANUAL_URL`).
-  - [ ] Deduplicador via `dedup_hash` e agendamento periódico com `APScheduler`.
-- [ ] **Motor ATS Determinístico (`ats_scorer.py`):**
-  - [ ] Extração local de hard skills, senioridade e palavras-chave da descrição da vaga com dicionário de sinônimos PT-BR/EN.
-  - [ ] Cálculo do score (0–100%) e detalhamento (`matched_skills` vs `missing_skills`) salvo em `ats_breakdown`.
-- [ ] **Tela Radar de Vagas:**
-  - [ ] Listagem com filtros (fonte, modalidade remoto/híbrido/presencial, senioridade, score mínimo, busca textual).
-  - [ ] Botão "Buscar Vagas Agora", modal "Capturar Vaga por Link/Texto" e indicador visual de compatibilidade ATS.
+- [x] **Coletores Multi-Fonte Brasil (`backend/app/services/collectors/`):**
+  - [x] Integrador direto com API JSON pública da **Gupy**.
+  - [x] Wrapper assíncrono com controle de rate limit para **`python-jobspy`** (**LinkedIn BR, Indeed BR, Glassdoor BR**).
+  - [x] Parsers leves para **Programathor, Vagas.com e Inhire**.
+  - [x] Extrator universal por URL ou texto colado manualmente (`MANUAL_URL`).
+  - [x] Deduplicador via `dedup_hash` e agendamento periódico com `APScheduler`.
+- [x] **Motor ATS Determinístico (`ats_scorer.py`):**
+  - [x] Extração local de hard skills, senioridade e palavras-chave da descrição da vaga com dicionário de sinônimos PT-BR/EN.
+  - [x] Cálculo do score (0–100%) e detalhamento (`matched_skills` vs `missing_skills`) salvo em `ats_breakdown`.
+- [x] **Tela Radar de Vagas:**
+  - [x] Listagem com filtros (fonte, modalidade remoto/híbrido/presencial, senioridade, score mínimo, busca textual).
+  - [x] Botão "Buscar Vagas Agora", modal "Capturar Vaga por Link/Texto" e indicador visual de compatibilidade ATS.
 
 ---
 

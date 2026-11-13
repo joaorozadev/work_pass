@@ -11,6 +11,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { MasterProfilePage } from "./pages/MasterProfilePage";
+import { RadarPage } from "./pages/RadarPage";
 import { fetchApiHealth, type HealthResponse } from "./services/api";
 
 type NavSection = "master-profile" | "radar" | "studio" | "kanban" | "settings";
@@ -24,7 +25,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: "master-profile", label: "Perfil Mestre", phaseLabel: "Fase 1", enabled: true },
-  { id: "radar", label: "Radar de Vagas", phaseLabel: "Fase 2", enabled: false },
+  { id: "radar", label: "Radar de Vagas", phaseLabel: "Fase 2", enabled: true },
   { id: "studio", label: "Estúdio de Currículo", phaseLabel: "Fase 3", enabled: false },
   { id: "kanban", label: "Painel Kanban", phaseLabel: "Fase 4", enabled: false },
   { id: "settings", label: "Configurações", phaseLabel: "Fase 4", enabled: false },
@@ -144,14 +145,16 @@ export default function App() {
         <div className="mx-auto max-w-5xl">
           <header className="mb-6 border-b border-slate-200 pb-4">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Perfis Mestres
+              {activeSection === "radar" ? "Radar de Vagas Brasil" : "Perfis Mestres"}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Gerencie suas trilhas de currículo (ex.: Backend e Dados) como fonte única da verdade.
+              {activeSection === "radar"
+                ? "Busque vagas nos portais brasileiros, compare a aderência ATS por trilha (Backend ou Dados) e salve oportunidades no Kanban."
+                : "Gerencie suas trilhas de currículo (ex.: Backend e Dados) como fonte única da verdade."}
             </p>
           </header>
 
-          <MasterProfilePage />
+          {activeSection === "radar" ? <RadarPage /> : <MasterProfilePage />}
         </div>
       </main>
     </div>
