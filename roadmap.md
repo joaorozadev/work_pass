@@ -1,0 +1,72 @@
+# Roadmap de Implementação — WorkPass
+
+> Plano dividido em 4 fases incrementais. Cada fase entrega valor funcional testável do início ao fim, mantendo custo operacional R$ 0.
+
+---
+
+## Fase 1 — Fundação, PostgreSQL 16 e Perfil Mestre
+**Objetivo:** Infraestrutura local rodando com banco de dados pronto, API base e cadastro/importação do Currículo Mestre.
+
+- [ ] **Infraestrutura & Configuração:**
+  - [ ] Subir container `workpass_postgres` (`pgvector/pgvector:pg16`) na porta `5435` via `docker compose up -d`.
+  - [ ] Inicializar projeto Python (`backend/pyproject.toml`) com FastAPI, SQLAlchemy 2.0 Async, `asyncpg`, Pydantic v2 e Alembic.
+  - [ ] Inicializar projeto Frontend (`frontend/`) com React, TypeScript, Vite, Tailwind CSS e `lucide-react`.
+- [ ] **Modelagem & Migrações Alembic:**
+  - [ ] Criar os 5 modelos canônicos em `backend/app/models/`: `MasterProfile`, `JobPosting`, `Application`, `TailoredResume`, `EmailEvent`.
+  - [ ] Gerar e aplicar a primeira migração Alembic (`alembic upgrade head`).
+- [ ] **Módulo de Perfil Mestre:**
+  - [ ] Endpoints REST para criar, editar e consultar o `MasterProfile`.
+  - [ ] Importador automático de currículo atual (upload PDF/DOCX via `pdfplumber`/`python-docx` -> extração estruturada para revisão).
+  - [ ] Tela Frontend **Perfil Mestre** em PT-BR para manter experiências, projetos, formação, links e skills reais.
+
+---
+
+## Fase 2 — Coletor de Vagas Brasil e Score ATS Determinístico
+**Objetivo:** Buscar vagas automaticamente nos principais portais do Brasil e ranqueá-las por aderência real sem gastar cota de IA.
+
+- [ ] **Coletores Multi-Fonte Brasil (`backend/app/services/collectors/`):**
+  - [ ] Integrador direto com API JSON pública da **Gupy**.
+  - [ ] Wrapper assíncrono com controle de rate limit para **`python-jobspy`** (**LinkedIn BR, Indeed BR, Glassdoor BR**).
+  - [ ] Parsers leves para **Programathor, Vagas.com e Inhire**.
+  - [ ] Extrator universal por URL ou texto colado manualmente (`MANUAL_URL`).
+  - [ ] Deduplicador via `dedup_hash` e agendamento periódico com `APScheduler`.
+- [ ] **Motor ATS Determinístico (`ats_scorer.py`):**
+  - [ ] Extração local de hard skills, senioridade e palavras-chave da descrição da vaga com dicionário de sinônimos PT-BR/EN.
+  - [ ] Cálculo do score (0–100%) e detalhamento (`matched_skills` vs `missing_skills`) salvo em `ats_breakdown`.
+- [ ] **Tela Radar de Vagas:**
+  - [ ] Listagem com filtros (fonte, modalidade remoto/híbrido/presencial, senioridade, score mínimo, busca textual).
+  - [ ] Botão "Buscar Vagas Agora", modal "Capturar Vaga por Link/Texto" e indicador visual de compatibilidade ATS.
+
+---
+
+## Fase 3 — Roteador LLM Gratuito, Estúdio de Adaptação e Exportação PDF/DOCX
+**Objetivo:** Adaptar o currículo sem alucinação para cada vaga/empresa e gerar arquivos limpos para Gupy/ATS.
+
+- [ ] **Roteador LLM Custo Zero (`llm_router.py`):**
+  - [ ] Cadeia de fallback automático: `Google Gemini Free Tier` -> `Groq Free Tier` -> `Ollama Local`.
+  - [ ] Monitoramento básico de status/provedor utilizado por requisição.
+- [ ] **Motor de Adaptação Anti-Alucinação (`tailor_service.py`):**
+  - [ ] Prompt estrito ancorado apenas nos fatos reais do `MasterProfile`.
+  - [ ] Recálculo automático do Score ATS após adaptação (`ats_score_before` vs `ats_score_after`).
+  - [ ] Geração de `recruiter_pitch` (abordagem para LinkedIn/Gupy) e `why_company_answer` (resposta contextualizada para a empresa).
+- [ ] **Gerador de Documentos ATS-Clean (`resume_exporter.py`):**
+  - [ ] Template HTML/CSS de coluna única otimizado para leitores ATS e exportação para **PDF** e **DOCX** (`python-docx`).
+- [ ] **Tela Estúdio de Adaptação Lado a Lado:**
+  - [ ] Esquerda: requisitos da vaga, skills encontradas e lacunas reais (`missing_skills`).
+  - [ ] Direita: editor interativo do currículo adaptado + visualização prévia + download PDF/DOCX em 1 clique + aba de mensagens prontas para copiar.
+
+---
+
+## Fase 4 — Painel Kanban e Rastreamento Automático de E-mails (IMAP Read-Only)
+**Objetivo:** Acompanhar todo o funil de candidaturas e receber atualizações automáticas de retornos direto da caixa de entrada.
+
+- [ ] **Painel Kanban de Candidaturas:**
+  - [ ] Colunas em PT-BR: `Salvas`, `Adaptando CV`, `Candidatura Enviada`, `Triagem / RH`, `Teste Técnico`, `Entrevista`, `Proposta`, `Rejeitada / Encerrada`.
+  - [ ] Drag-and-drop fluido com `@dnd-kit`, histórico de movimentações, notas e acesso rápido ao currículo PDF/DOCX enviado para aquela vaga específica.
+- [ ] **Sincronizador IMAP Somente Leitura (`imap_tracker.py`):**
+  - [ ] Conexão segura via `imap.select("INBOX", readonly=True)` usando Senha de App (Gmail/Outlook/iCloud).
+  - [ ] Pré-filtro local de privacidade (apenas domínios ATS, empresas do Kanban e termos de RH).
+  - [ ] Classificador via `llm_router` para detectar etapa, link de entrevista, prazos e nome do recrutador.
+  - [ ] Reconciliação automática: move o card existente no Kanban ou cria um novo card automaticamente caso a candidatura tenha sido feita por fora, exibindo a timeline de e-mails no detalhe do card.
+- [ ] **Tela de Configurações:**
+  - [ ] Cadastro e teste de conexão IMAP, chaves gratuitas Gemini/Groq, URL do Ollama e preferências padrão de busca de vagas (cargos, cidades/remoto, intervalo de sincronização).

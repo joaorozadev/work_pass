@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: workpass_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-workpass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-workpass}
+      POSTGRES_DB: ${POSTGRES_DB:-workpass_db}
+    ports:
+      # Porta externa 5435 para não conflitar com bancos locais em 5432/5433
+      - "5435:5432"
+    volumes:
+      - workpass_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-workpass} -d ${POSTGRES_DB:-workpass_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  workpass_pgdata:
