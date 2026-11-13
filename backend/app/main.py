@@ -1,0 +1,51 @@
+"""Ponto de entrada FastAPI do WorkPass."""
+
+from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.database import check_database_health, get_db_session
+
+
+def create_app() -> FastAPI:
+    """Constroi e configura a instancia principal da API FastAPI."""
+    application = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        docs_url="/docs",
+        redoc_url="/redoc",
+    )
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @application.get("/health", tags=["Saude"])
+    async def healthcheck(
+        session: AsyncSession = Depends(get_db_session),  # noqa: B008
+    ) -> dict[str, str]:
+        """Verifica conectividade da API e do PostgreSQL 16."""
+        try:
+            ok = await check_database_health(session)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Banco de dados PostgreSQL indisponivel.",
+            ) from exc
+
+        if not ok:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Falha ao validar conexao com o PostgreSQL.",
+            )
+        return {"status": "ok", "database": "connected", "service": settings.app_name}
+
+    return application
+
+
+app = create_app()

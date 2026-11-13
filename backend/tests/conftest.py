@@ -1,0 +1,103 @@
+"""Fixtures e travas de seguranca para executar pytest apenas no banco isolado (porta 5436)."""
+
+import os
+from collections.abc import AsyncGenerator, Generator
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+import pytest_asyncio
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+
+from alembic import command
+from app.core.config import settings
+from app.core.database import get_db_session
+from app.main import app
+
+
+def _validate_isolated_test_db_url(raw_url: str) -> str:
+    """Impede categoricamente que testes rodem contra a base de desenvolvimento."""
+    parsed = urlparse(raw_url)
+    db_name = parsed.path.lstrip("/")
+    if parsed.port == 5435 or db_name == "workpass_db" or "test" not in db_name.lower():
+        raise RuntimeError(
+            "BLOQUEADO: TEST_DATABASE_URL precisa apontar para um banco isolado de testes "
+            f"(recebido host={parsed.hostname}, port={parsed.port}, db={db_name})."
+        )
+    return raw_url
+
+
+TEST_DB_URL = _validate_isolated_test_db_url(settings.test_database_url)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def apply_test_migrations() -> Generator[None, None, None]:
+    """Aplica todas as migracoes Alembic no container de testes antes da suite."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+
+    previous_override = os.environ.get("ALEMBIC_DATABASE_URL")
+    os.environ["ALEMBIC_DATABASE_URL"] = TEST_DB_URL
+    try:
+        command.upgrade(alembic_cfg, "head")
+    finally:
+        if previous_override is None:
+            os.environ.pop("ALEMBIC_DATABASE_URL", None)
+        else:
+            os.environ["ALEMBIC_DATABASE_URL"] = previous_override
+    yield
+
+
+@pytest_asyncio.fixture
+async def test_engine() -> AsyncGenerator[AsyncEngine, None]:
+    """Cria engine isolado com NullPool para evitar conflitos de event loop entre testes."""
+    engine = create_async_engine(TEST_DB_URL, poolclass=NullPool, echo=False)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session(test_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, None]:
+    """Fornece sessao limpa na base isolada e limpa as tabelas apos cada teste."""
+    session_factory = async_sessionmaker(
+        bind=test_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+    async with session_factory() as session:
+        yield session
+
+    async with test_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "TRUNCATE TABLE email_events, tailored_resumes, applications, "
+                "job_postings, master_profiles RESTART IDENTITY CASCADE"
+            )
+        )
+
+
+@pytest_asyncio.fixture
+async def api_client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    """Cliente HTTP assincrono usando a sessao do container de testes."""
+
+    async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
+        yield db_session
+
+    app.dependency_overrides[get_db_session] = _override_get_db
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        yield client
+    app.dependency_overrides.clear()

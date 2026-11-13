@@ -1,0 +1,51 @@
+"""Configuracoes da aplicacao carregadas via variaveis de ambiente ou .env opcional."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Configuracoes centrais do backend WorkPass."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "WorkPass API"
+    app_version: str = "0.1.0"
+    api_v1_prefix: str = "/api/v1"
+
+    database_url: str = Field(
+        default="postgresql+asyncpg://workpass:workpass@localhost:5435/workpass_db"
+    )
+    test_database_url: str = Field(
+        default="postgresql+asyncpg://workpass_test:workpass_test@localhost:5436/workpass_test_db"
+    )
+
+    backend_host: str = "127.0.0.1"
+    backend_port: int = 8000
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+    )
+
+    resumes_output_dir: str = "./data/resumes"
+    max_resume_upload_bytes: int = 5 * 1024 * 1024
+
+    @property
+    def resumes_output_path(self) -> Path:
+        """Retorna o diretorio de saida para curriculos exportados."""
+        return Path(self.resumes_output_dir)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Retorna instancia cacheada das configuracoes."""
+    return Settings()
+
+
+settings = get_settings()

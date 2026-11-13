@@ -1,0 +1,162 @@
+import { useEffect, useState } from "react";
+import {
+  Briefcase,
+  CheckCircle2,
+  Database,
+  FileText,
+  Kanban,
+  Radar,
+  Settings,
+  UserCheck,
+  AlertCircle,
+} from "lucide-react";
+import { fetchApiHealth, type HealthResponse } from "./services/api";
+
+type NavSection = "master-profile" | "radar" | "studio" | "kanban" | "settings";
+
+interface NavItem {
+  id: NavSection;
+  label: string;
+  phaseLabel: string;
+  enabled: boolean;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: "master-profile", label: "Perfil Mestre", phaseLabel: "Fase 1", enabled: true },
+  { id: "radar", label: "Radar de Vagas", phaseLabel: "Fase 2", enabled: false },
+  { id: "studio", label: "Estúdio de Currículo", phaseLabel: "Fase 3", enabled: false },
+  { id: "kanban", label: "Painel Kanban", phaseLabel: "Fase 4", enabled: false },
+  { id: "settings", label: "Configurações", phaseLabel: "Fase 4", enabled: false },
+];
+
+function renderNavIcon(id: NavSection) {
+  const props = { className: "h-4 w-4 shrink-0" };
+  switch (id) {
+    case "master-profile":
+      return <UserCheck {...props} />;
+    case "radar":
+      return <Radar {...props} />;
+    case "studio":
+      return <FileText {...props} />;
+    case "kanban":
+      return <Kanban {...props} />;
+    case "settings":
+      return <Settings {...props} />;
+  }
+}
+
+export default function App() {
+  const [activeSection, setActiveSection] = useState<NavSection>("master-profile");
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchApiHealth()
+      .then((data) => {
+        if (active) {
+          setHealth(data);
+          setHealthError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setHealth(null);
+          setHealthError(
+            err instanceof Error ? err.message : "Falha ao verificar status do backend.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      <aside className="flex w-64 flex-col border-r border-slate-200 bg-white">
+        <div className="flex items-center gap-2.5 border-b border-slate-200 px-5 py-4">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
+            <Briefcase className="h-4 w-4" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold tracking-tight text-slate-900">WorkPass</p>
+            <p className="text-xs text-slate-500">Local-First ATS</p>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-3" aria-label="Navegação principal">
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={!item.enabled}
+                onClick={() => item.enabled && setActiveSection(item.id)}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+                  isActive
+                    ? "bg-slate-900 text-white"
+                    : item.enabled
+                      ? "text-slate-700 hover:bg-slate-100"
+                      : "cursor-not-allowed text-slate-400"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  {renderNavIcon(item.id)}
+                  <span>{item.label}</span>
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    isActive
+                      ? "bg-slate-700 text-slate-100"
+                      : "bg-slate-100 text-slate-500"
+                  }`}
+                >
+                  {item.phaseLabel}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-slate-200 p-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+            <Database className="h-3.5 w-3.5 text-slate-500" />
+            <span>Status do Sistema</span>
+          </div>
+          {health ? (
+            <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>API e PostgreSQL conectados</span>
+            </div>
+          ) : (
+            <div className="mt-2 flex items-center gap-1.5 text-xs text-amber-700">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>{healthError ?? "Verificando conexão..."}</span>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      <main className="flex-1 p-8">
+        <div className="mx-auto max-w-5xl">
+          <header className="mb-6 border-b border-slate-200 pb-4">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+              Perfil Mestre
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Gerencie suas trilhas de currículo (ex.: Backend e Dados) como fonte única da verdade.
+            </p>
+          </header>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+            <p className="text-sm text-slate-600">
+              Estrutura base do WorkPass pronta. O editor completo de Perfis Mestres e o importador de PDF/DOCX serão acoplados nas próximas entregas da Fase 1.
+            </p>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
