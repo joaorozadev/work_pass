@@ -42,18 +42,18 @@
 ## Fase 3 — Roteador LLM Gratuito, Estúdio de Adaptação e Exportação PDF/DOCX
 **Objetivo:** Adaptar o currículo sem alucinação para cada vaga/empresa e gerar arquivos limpos para Gupy/ATS.
 
-- [ ] **Roteador LLM Custo Zero (`llm_router.py`):**
-  - [ ] Cadeia de fallback automático: `Google Gemini Free Tier` -> `Groq Free Tier` -> `Ollama Local`.
-  - [ ] Monitoramento básico de status/provedor utilizado por requisição.
-- [ ] **Motor de Adaptação Anti-Alucinação (`tailor_service.py`):**
-  - [ ] Prompt estrito ancorado apenas nos fatos reais do `MasterProfile`.
-  - [ ] Recálculo automático do Score ATS após adaptação (`ats_score_before` vs `ats_score_after`).
-  - [ ] Geração de `recruiter_pitch` (abordagem para LinkedIn/Gupy) e `why_company_answer` (resposta contextualizada para a empresa).
-- [ ] **Gerador de Documentos ATS-Clean (`resume_exporter.py`):**
-  - [ ] Template HTML/CSS de coluna única otimizado para leitores ATS e exportação para **PDF** e **DOCX** (`python-docx`).
-- [ ] **Tela Estúdio de Adaptação Lado a Lado:**
-  - [ ] Esquerda: requisitos da vaga, skills encontradas e lacunas reais (`missing_skills`).
-  - [ ] Direita: editor interativo do currículo adaptado + visualização prévia + download PDF/DOCX em 1 clique + aba de mensagens prontas para copiar.
+- [x] **Roteador LLM Custo Zero (`llm_router.py`):**
+  - [x] Cadeia de fallback automático: `Google Gemini Free Tier` -> `Groq Free Tier` -> `Ollama Local`.
+  - [x] Monitoramento básico de status/provedor utilizado por requisição.
+- [x] **Motor de Adaptação Anti-Alucinação (`tailor_service.py`):**
+  - [x] Prompt estrito ancorado apenas nos fatos reais do `MasterProfile`.
+  - [x] Recálculo automático do Score ATS após adaptação (`ats_score_before` vs `ats_score_after`).
+  - [x] Geração de `recruiter_pitch` (abordagem para LinkedIn/Gupy) e `why_company_answer` (resposta contextualizada para a empresa).
+- [x] **Gerador de Documentos ATS-Clean (`resume_exporter.py`):**
+  - [x] Template HTML/CSS de coluna única otimizado para leitores ATS e exportação para **PDF** (`fpdf2` UTF-8 sem DLL externa no Windows) e **DOCX** (`python-docx`).
+- [x] **Tela Estúdio de Adaptação Lado a Lado:**
+  - [x] Esquerda: requisitos da vaga, skills encontradas e lacunas reais (`missing_skills`).
+  - [x] Direita: editor interativo do currículo adaptado + visualização prévia + download PDF/DOCX em 1 clique + aba de mensagens prontas para copiar.
 
 ---
 

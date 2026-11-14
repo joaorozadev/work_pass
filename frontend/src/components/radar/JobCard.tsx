@@ -8,6 +8,7 @@ import {
   EyeOff,
   FileSearch,
   MapPin,
+  Sparkles,
   Target,
 } from "lucide-react";
 import {
@@ -24,6 +25,7 @@ interface JobCardProps {
   onOpenDetail: (job: JobPostingRead) => void;
   onSaveToKanban: (jobId: string) => void;
   onToggleHidden: (job: JobPostingRead) => void;
+  onOpenStudio?: (jobId: string) => void;
 }
 
 function getScoreBadgeClasses(score: number): string {
@@ -42,6 +44,7 @@ export function JobCard({
   onOpenDetail,
   onSaveToKanban,
   onToggleHidden,
+  onOpenStudio,
 }: JobCardProps) {
   const matched = job.ats_breakdown.matched_skills ?? [];
   const missing = job.ats_breakdown.missing_skills ?? [];
@@ -155,6 +158,17 @@ export function JobCard({
               <FileSearch className="h-3.5 w-3.5" />
               <span>Detalhes ATS</span>
             </button>
+
+            {onOpenStudio && (
+              <button
+                type="button"
+                onClick={() => onOpenStudio(job.id)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Adaptar CV</span>
+              </button>
+            )}
 
             <button
               type="button"

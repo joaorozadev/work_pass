@@ -7,6 +7,7 @@ import {
   ExternalLink,
   MapPin,
   ShieldCheck,
+  Sparkles,
   Target,
   X,
 } from "lucide-react";
@@ -23,6 +24,7 @@ interface JobDetailDrawerProps {
   isBusyAction: boolean;
   onClose: () => void;
   onSaveToKanban: (jobId: string) => void;
+  onOpenStudio?: (jobId: string) => void;
 }
 
 function ScoreMetricBar({
@@ -58,6 +60,7 @@ export function JobDetailDrawer({
   isBusyAction,
   onClose,
   onSaveToKanban,
+  onOpenStudio,
 }: JobDetailDrawerProps) {
   if (!job) {
     return null;
@@ -251,28 +254,41 @@ export function JobDetailDrawer({
             <span className="text-xs text-slate-500">Vaga capturada por texto colado</span>
           )}
 
-          <button
-            type="button"
-            disabled={isBusyAction || job.is_saved_application}
-            onClick={() => onSaveToKanban(job.id)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              job.is_saved_application
-                ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50"
-            }`}
-          >
-            {job.is_saved_application ? (
-              <>
-                <BookmarkCheck className="h-4 w-4" />
-                <span>Salva no Kanban (Salva)</span>
-              </>
-            ) : (
-              <>
-                <BookmarkPlus className="h-4 w-4" />
-                <span>Salvar Vaga no Kanban</span>
-              </>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenStudio && (
+              <button
+                type="button"
+                onClick={() => onOpenStudio(job.id)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Adaptar CV no Estúdio</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              disabled={isBusyAction || job.is_saved_application}
+              onClick={() => onSaveToKanban(job.id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                job.is_saved_application
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50"
+              }`}
+            >
+              {job.is_saved_application ? (
+                <>
+                  <BookmarkCheck className="h-4 w-4" />
+                  <span>Salva no Kanban (Salva)</span>
+                </>
+              ) : (
+                <>
+                  <BookmarkPlus className="h-4 w-4" />
+                  <span>Salvar Vaga no Kanban</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>

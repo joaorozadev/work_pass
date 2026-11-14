@@ -46,7 +46,11 @@ const DEFAULT_FILTERS: JobListFilters = {
   offset: 0,
 };
 
-export function RadarPage() {
+interface RadarPageProps {
+  onOpenStudio?: (jobId: string) => void;
+}
+
+export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
   const [profiles, setProfiles] = useState<MasterProfileRead[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
   const [filters, setFilters] = useState<JobListFilters>(DEFAULT_FILTERS);
@@ -375,6 +379,7 @@ export function RadarPage() {
               onOpenDetail={handleOpenDetail}
               onSaveToKanban={handleSaveToKanban}
               onToggleHidden={handleToggleHidden}
+              onOpenStudio={onOpenStudio}
             />
           ))}
         </div>
@@ -423,6 +428,14 @@ export function RadarPage() {
         isBusyAction={Boolean(activeDetailJob && busyJobId === activeDetailJob.id)}
         onClose={() => setActiveDetailJob(null)}
         onSaveToKanban={handleSaveToKanban}
+        onOpenStudio={
+          onOpenStudio
+            ? (jobId) => {
+                setActiveDetailJob(null);
+                onOpenStudio(jobId);
+              }
+            : undefined
+        }
       />
 
       <CollectJobsModal

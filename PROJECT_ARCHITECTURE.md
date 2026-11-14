@@ -201,7 +201,7 @@ Registra os retornos de processos seletivos capturados via IMAP para compor a ti
   * A IA atua exclusivamente em: reescrever o Resumo Profissional alinhado à vaga, selecionar/reordenar os *bullet points* reais mais aderentes, espelhar a terminologia exata buscada pelo ATS (quando compatível com a experiência real) e redigir o `recruiter_pitch` e o `why_company_answer`.
   * Lacunas reais (`missing_skills`) são apresentadas na UI para decisão explícita do usuário (adicionar ao Perfil Mestre se realmente possuir experiência, ou manter fora).
 * **Etapa 4 — Exportação ATS-Clean (`services/resume_exporter.py`):**
-  * Templates HTML/CSS minimalistas de **coluna única**, sem tabelas aninhadas, barras gráficas ou imagens decorativas, exportados em **PDF** e **DOCX** (`python-docx`) para máxima taxa de leitura correta em Gupy, Inhire e Workday.
+  * Templates HTML/CSS minimalistas de **coluna única**, sem tabelas aninhadas, barras gráficas ou imagens decorativas, exportados em **PDF** (`fpdf2` com fontes TrueType UTF-8 sem dependência nativa de GTK no Windows) e **DOCX** (`python-docx`) para máxima taxa de leitura correta em Gupy, Inhire e Workday.
 
 ### 5.3. Sincronizador de E-mails IMAP Read-Only (`services/imap_tracker.py`)
 1. **Garantia Física de Somente Leitura:** Conecta via `imaplib.IMAP4_SSL` usando Senha de App e executa obrigatoriamente `imap.select("INBOX", readonly=True)`. Nenhum e-mail é marcado como lido, alterado, movido ou apagado.
