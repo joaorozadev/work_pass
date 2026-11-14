@@ -41,3 +41,35 @@ export function formatDateBRT(isoUtcDate: string | null | undefined): string {
     year: "numeric",
   }).format(parsed);
 }
+
+export function toDateTimeLocalBRT(isoUtcDate: string | null | undefined): string {
+  if (!isoUtcDate) {
+    return "";
+  }
+  const parsed = new Date(isoUtcDate);
+  if (Number.isNaN(parsed.getTime())) {
+    return "";
+  }
+  const formatted = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: BRT_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(parsed);
+  return formatted.replace(" ", "T");
+}
+
+export function fromDateTimeLocalBRT(localValue: string): string | null {
+  const clean = localValue.trim();
+  if (!clean) {
+    return null;
+  }
+  const parsed = new Date(`${clean}:00-03:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return parsed.toISOString();
+}
