@@ -40,6 +40,12 @@ TEST_DB_URL = _validate_isolated_test_db_url(settings.test_database_url)
 settings.scheduler_enabled = False
 
 
+@pytest.fixture(autouse=True)
+def isolated_resumes_output_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Garante que os testes de exportacao nunca escrevam arquivos em ./data/resumes."""
+    monkeypatch.setattr(settings, "resumes_output_dir", str(tmp_path / "resumes"))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def apply_test_migrations() -> Generator[None, None, None]:
     """Aplica todas as migracoes Alembic no container de testes antes da suite."""
