@@ -14,6 +14,7 @@ import { MessagesTabPanel } from "../components/studio/MessagesTabPanel";
 import { ResumeAtsPreview } from "../components/studio/ResumeAtsPreview";
 import { TailorContextPanel } from "../components/studio/TailorContextPanel";
 import { TailoredResumeEditor } from "../components/studio/TailoredResumeEditor";
+import { getApplicationDetail } from "../services/applications";
 import { getJobDetail, listJobs } from "../services/jobs";
 import { listMasterProfiles } from "../services/masterProfiles";
 import {
@@ -23,6 +24,7 @@ import {
   listTailoredResumes,
   updateTailoredResume,
 } from "../services/tailor";
+import type { ApplicationDetailRead } from "../types/application";
 import type { JobPostingRead } from "../types/jobPosting";
 import type { MasterProfileRead } from "../types/masterProfile";
 import type {
@@ -37,12 +39,17 @@ type StudioTab = "editor" | "preview" | "messages";
 
 interface StudioPageProps {
   initialJobId?: string | null;
+  initialApplicationId?: string | null;
 }
 
-export function StudioPage({ initialJobId = null }: StudioPageProps) {
+export function StudioPage({
+  initialJobId = null,
+  initialApplicationId = null,
+}: StudioPageProps) {
   const [jobs, setJobs] = useState<JobPostingRead[]>([]);
   const [profiles, setProfiles] = useState<MasterProfileRead[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
+  const [linkedApplication, setLinkedApplication] = useState<ApplicationDetailRead | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [targetLanguage, setTargetLanguage] = useState<TailorLanguage>("pt-BR");
   const [tone, setTone] = useState<TailorTone>("objetivo");
@@ -82,15 +89,19 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
       listJobs({ limit: 100, include_hidden: false }),
       getLlmProvidersStatus(),
       listTailoredResumes({ limit: 20 }),
+      !initialJobId && initialApplicationId
+        ? getApplicationDetail(initialApplicationId).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(async ([loadedProfiles, jobListResponse, statusData, existingResumes]) => {
+      .then(async ([loadedProfiles, jobListResponse, statusData, existingResumes, appDetail]) => {
         if (!active) {
           return;
         }
+        const targetInitialJobId = initialJobId ?? appDetail?.job_posting_id ?? null;
         let loadedJobs = jobListResponse.items;
-        if (initialJobId && !loadedJobs.some((item) => item.id === initialJobId)) {
+        if (targetInitialJobId && !loadedJobs.some((item) => item.id === targetInitialJobId)) {
           try {
-            const targetJob = await getJobDetail(initialJobId);
+            const targetJob = await getJobDetail(targetInitialJobId);
             loadedJobs = [targetJob, ...loadedJobs];
           } catch {
             // Mantem listagem disponivel caso a vaga especifica tenha sido removida
@@ -110,8 +121,24 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
           setSelectedProfileId(defaultProfile.id);
         }
 
+        if (appDetail && !targetInitialJobId) {
+          setLinkedApplication(appDetail);
+          setSelectedJobId("");
+          const appVersions = await listTailoredResumes({
+            application_id: appDetail.id,
+            limit: 20,
+          }).catch(() => []);
+          if (!active) {
+            return;
+          }
+          setVersions(appVersions);
+          hydrateDraftFromResume(appVersions[0] ?? null);
+          return;
+        }
+
+        setLinkedApplication(null);
         const resolvedJobId =
-          initialJobId ??
+          targetInitialJobId ??
           existingResumes.find((r) => r.job_posting_id)?.job_posting_id ??
           loadedJobs[0]?.id ??
           "";
@@ -145,7 +172,7 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
     return () => {
       active = false;
     };
-  }, [initialJobId, hydrateDraftFromResume]);
+  }, [initialJobId, initialApplicationId, hydrateDraftFromResume]);
 
   const selectedJob = useMemo(
     () => jobs.find((item) => item.id === selectedJobId) ?? null,
@@ -153,6 +180,7 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
   );
 
   async function handleSelectJob(nextJobId: string) {
+    setLinkedApplication(null);
     setSelectedJobId(nextJobId);
     setFeedback(null);
     if (!nextJobId) {
@@ -180,14 +208,15 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
   }
 
   async function handleGenerate() {
-    if (!selectedJobId) {
+    if (!selectedJobId && !linkedApplication) {
       return;
     }
     setIsGenerating(true);
     setFeedback(null);
     try {
       const created = await generateTailoredResume({
-        job_posting_id: selectedJobId,
+        job_posting_id: selectedJobId || null,
+        application_id: !selectedJobId && linkedApplication ? linkedApplication.id : null,
         master_profile_id: selectedProfileId || null,
         target_language: targetLanguage,
         tone,
@@ -282,6 +311,7 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
             jobs={jobs}
             selectedJobId={selectedJobId}
             selectedJob={selectedJob}
+            linkedApplication={linkedApplication}
             profiles={profiles}
             selectedProfileId={selectedProfileId}
             targetLanguage={targetLanguage}
@@ -293,6 +323,12 @@ export function StudioPage({ initialJobId = null }: StudioPageProps) {
             draftContent={draftContent}
             isGenerating={isGenerating}
             onSelectJob={handleSelectJob}
+            onClearLinkedApplication={() => {
+              setLinkedApplication(null);
+              if (jobs[0]?.id) {
+                void handleSelectJob(jobs[0].id);
+              }
+            }}
             onSelectProfile={setSelectedProfileId}
             onChangeLanguage={setTargetLanguage}
             onChangeTone={setTone}

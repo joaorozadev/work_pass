@@ -10,8 +10,10 @@ import {
   Settings,
   UserCheck,
 } from "lucide-react";
+import { KanbanPage } from "./pages/KanbanPage";
 import { MasterProfilePage } from "./pages/MasterProfilePage";
 import { RadarPage } from "./pages/RadarPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { StudioPage } from "./pages/StudioPage";
 import { fetchApiHealth, type HealthResponse } from "./services/api";
 
@@ -28,8 +30,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: "master-profile", label: "Perfil Mestre", phaseLabel: "Fase 1", enabled: true },
   { id: "radar", label: "Radar de Vagas", phaseLabel: "Fase 2", enabled: true },
   { id: "studio", label: "Estúdio de Currículo", phaseLabel: "Fase 3", enabled: true },
-  { id: "kanban", label: "Painel Kanban", phaseLabel: "Fase 4", enabled: false },
-  { id: "settings", label: "Configurações", phaseLabel: "Fase 4", enabled: false },
+  { id: "kanban", label: "Painel Kanban", phaseLabel: "Fase 4", enabled: true },
+  { id: "settings", label: "Configurações", phaseLabel: "Fase 4", enabled: true },
 ];
 
 function renderNavIcon(id: NavSection) {
@@ -51,6 +53,7 @@ function renderNavIcon(id: NavSection) {
 export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>("master-profile");
   const [studioJobId, setStudioJobId] = useState<string | null>(null);
+  const [studioApplicationId, setStudioApplicationId] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
 
@@ -143,9 +146,15 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="flex-1 p-8">
+      <main className="min-w-0 flex-1 p-8">
         <div
-          className={`mx-auto ${activeSection === "studio" ? "max-w-7xl" : "max-w-5xl"}`}
+          className={`mx-auto ${
+            activeSection === "kanban"
+              ? "max-w-[1440px]"
+              : activeSection === "studio"
+                ? "max-w-7xl"
+                : "max-w-5xl"
+          }`}
         >
           <header className="mb-6 border-b border-slate-200 pb-4">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
@@ -153,14 +162,22 @@ export default function App() {
                 ? "Radar de Vagas Brasil"
                 : activeSection === "studio"
                   ? "Estúdio de Adaptação de Currículo"
-                  : "Perfis Mestres"}
+                  : activeSection === "kanban"
+                    ? "Painel Kanban de Candidaturas"
+                    : activeSection === "settings"
+                      ? "Configurações, Chaves LLM e IMAP"
+                      : "Perfis Mestres"}
             </h1>
             <p className="mt-1 text-sm text-slate-600">
               {activeSection === "radar"
                 ? "Busque vagas nos portais brasileiros, compare a aderência ATS por trilha (Backend ou Dados) e salve oportunidades no Kanban."
                 : activeSection === "studio"
                   ? "Adapte seu currículo sem alucinação para cada vaga usando a cadeia gratuita (Gemini -> Groq -> Ollama) e exporte em PDF/DOCX ATS-Clean."
-                  : "Gerencie suas trilhas de currículo (ex.: Backend e Dados) como fonte única da verdade."}
+                  : activeSection === "kanban"
+                    ? "Acompanhe todo o funil em PT-BR com arrastar-e-soltar, acesse PDFs adaptados e reconcilie atualizações direto do seu e-mail."
+                    : activeSection === "settings"
+                      ? "Configure provedores gratuitos de IA, conexão IMAP somente leitura com Senha de App e preferências padrão de busca no Brasil."
+                      : "Gerencie suas trilhas de currículo (ex.: Backend e Dados) como fonte única da verdade."}
             </p>
           </header>
 
@@ -168,11 +185,25 @@ export default function App() {
             <RadarPage
               onOpenStudio={(jobId) => {
                 setStudioJobId(jobId);
+                setStudioApplicationId(null);
                 setActiveSection("studio");
               }}
             />
           ) : activeSection === "studio" ? (
-            <StudioPage initialJobId={studioJobId} />
+            <StudioPage
+              initialJobId={studioJobId}
+              initialApplicationId={studioApplicationId}
+            />
+          ) : activeSection === "kanban" ? (
+            <KanbanPage
+              onOpenStudio={({ jobId, applicationId }) => {
+                setStudioJobId(jobId ?? null);
+                setStudioApplicationId(applicationId ?? null);
+                setActiveSection("studio");
+              }}
+            />
+          ) : activeSection === "settings" ? (
+            <SettingsPage />
           ) : (
             <MasterProfilePage />
           )}

@@ -140,6 +140,7 @@ Representa cada card no painel Kanban de acompanhamento de candidaturas.
 - `applied_at`: `DateTime(timezone=True) | None`
 - `created_at`: `DateTime(timezone=True)`
 - `last_status_change_at`: `DateTime(timezone=True)`
+- `status_history`: `JSONB` (default `[]` — histórico cronológico de transições `{from_status, to_status, changed_at, source, note}`)
 - `next_action_date`: `DateTime(timezone=True) | None`
 - `notes`: `Text | None`
 
@@ -250,7 +251,9 @@ work_pass/
 │   │       ├── llm_router.py
 │   │       ├── tailor_service.py
 │   │       ├── resume_exporter.py
-│   │       └── imap_tracker.py
+│   │       ├── application_service.py
+│   │       ├── imap_tracker.py
+│   │       └── settings_service.py
 │   └── tests/
 └── frontend/
     ├── package.json

@@ -60,13 +60,13 @@
 ## Fase 4 — Painel Kanban e Rastreamento Automático de E-mails (IMAP Read-Only)
 **Objetivo:** Acompanhar todo o funil de candidaturas e receber atualizações automáticas de retornos direto da caixa de entrada.
 
-- [ ] **Painel Kanban de Candidaturas:**
-  - [ ] Colunas em PT-BR: `Salvas`, `Adaptando CV`, `Candidatura Enviada`, `Triagem / RH`, `Teste Técnico`, `Entrevista`, `Proposta`, `Rejeitada / Encerrada`.
-  - [ ] Drag-and-drop fluido com `@dnd-kit`, histórico de movimentações, notas e acesso rápido ao currículo PDF/DOCX enviado para aquela vaga específica.
-- [ ] **Sincronizador IMAP Somente Leitura (`imap_tracker.py`):**
-  - [ ] Conexão segura via `imap.select("INBOX", readonly=True)` usando Senha de App (Gmail/Outlook/iCloud).
-  - [ ] Pré-filtro local de privacidade (apenas domínios ATS, empresas do Kanban e termos de RH).
-  - [ ] Classificador via `llm_router` para detectar etapa, link de entrevista, prazos e nome do recrutador.
-  - [ ] Reconciliação automática: move o card existente no Kanban ou cria um novo card automaticamente caso a candidatura tenha sido feita por fora, exibindo a timeline de e-mails no detalhe do card.
-- [ ] **Tela de Configurações:**
-  - [ ] Cadastro e teste de conexão IMAP, chaves gratuitas Gemini/Groq, URL do Ollama e preferências padrão de busca de vagas (cargos, cidades/remoto, intervalo de sincronização).
+- [x] **Painel Kanban de Candidaturas:**
+  - [x] Colunas em PT-BR: `Salvas`, `Adaptando CV`, `Candidatura Enviada`, `Triagem / RH`, `Teste Técnico`, `Entrevista`, `Proposta`, `Rejeitada / Encerrada`.
+  - [x] Drag-and-drop fluido com `@dnd-kit`, histórico de movimentações, notas e acesso rápido ao currículo PDF/DOCX enviado para aquela vaga específica.
+- [x] **Sincronizador IMAP Somente Leitura (`imap_tracker.py`):**
+  - [x] Conexão segura via `imap.select("INBOX", readonly=True)` usando Senha de App (Gmail/Outlook/iCloud).
+  - [x] Pré-filtro local de privacidade (apenas domínios ATS, empresas do Kanban e termos de RH).
+  - [x] Classificador via `llm_router` para detectar etapa, link de entrevista, prazos e nome do recrutador.
+  - [x] Reconciliação automática: move o card existente no Kanban ou cria um novo card automaticamente caso a candidatura tenha sido feita por fora, exibindo a timeline de e-mails no detalhe do card.
+- [x] **Tela de Configurações:**
+  - [x] Cadastro e teste de conexão IMAP, chaves gratuitas Gemini/Groq, URL do Ollama e preferências padrão de busca de vagas (cargos, cidades/remoto, intervalo de sincronização).
