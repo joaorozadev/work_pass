@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     ollama_model: str = "llama3.1:8b"
     llm_timeout_seconds: float = 45.0
 
+    imap_enabled: bool = False
+    imap_host: str = "imap.gmail.com"
+    imap_port: int = 993
+    imap_user: str = ""
+    imap_app_password: str = ""
+    imap_sync_interval_minutes: int = 30
+    imap_lookback_days: int = 30
+    env_file_override_path: str | None = None
+
     scheduler_enabled: bool = True
     scrape_sync_interval_hours: int = 6
     default_search_country: str = "Brazil"

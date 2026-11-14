@@ -31,6 +31,7 @@ from app.schemas.tailored_resume import (
     TailoredResumeUpdate,
     TailorGenerateRequest,
 )
+from app.services.application_service import append_status_transition
 from app.services.ats_scorer import (
     collect_profile_skills,
     extract_canonical_skills,
@@ -432,8 +433,13 @@ async def _resolve_tailoring_context(
         if existing_app is not None:
             application = existing_app
             if application.status == ApplicationStatus.SAVED:
-                application.status = ApplicationStatus.TAILORING
-                application.last_status_change_at = utc_now()
+                append_status_transition(
+                    application,
+                    to_status=ApplicationStatus.TAILORING,
+                    source="studio",
+                    note="Curriculo adaptado iniciado no Estudio.",
+                    from_status_override=ApplicationStatus.SAVED,
+                )
         else:
             pos_stmt = select(func.coalesce(func.max(Application.board_position), -1)).where(
                 Application.status == ApplicationStatus.TAILORING
@@ -450,6 +456,15 @@ async def _resolve_tailoring_context(
                 board_position=next_pos,
                 created_at=now,
                 last_status_change_at=now,
+                status_history=[],
+            )
+            append_status_transition(
+                application,
+                to_status=ApplicationStatus.TAILORING,
+                source="studio",
+                note="Card criado automaticamente ao adaptar curriculo no Estudio.",
+                changed_at=now,
+                from_status_override=None,
             )
             session.add(application)
             await session.flush()

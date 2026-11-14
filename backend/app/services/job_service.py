@@ -20,6 +20,7 @@ from app.schemas.job_posting import (
     JobRescoreResponse,
     JobSaveApplicationResponse,
 )
+from app.services.application_service import append_status_transition
 from app.services.ats_scorer import score_job_against_profile
 from app.services.collectors.orchestrator import (
     persist_collected_job,
@@ -313,6 +314,15 @@ async def save_job_to_application(
         board_position=next_position,
         created_at=now,
         last_status_change_at=now,
+        status_history=[],
+    )
+    append_status_transition(
+        application,
+        to_status=ApplicationStatus.SAVED,
+        source="radar",
+        note="Vaga salva a partir do Radar de Vagas.",
+        changed_at=now,
+        from_status_override=None,
     )
     session.add(application)
     await session.commit()
