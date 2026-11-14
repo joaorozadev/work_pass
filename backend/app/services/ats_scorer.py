@@ -439,7 +439,7 @@ def extract_job_keywords(title: str, description_raw: str) -> dict[str, Any]:
     }
 
 
-def _collect_profile_skills(profile: MasterProfile) -> set[str]:
+def collect_profile_skills(profile: MasterProfile) -> set[str]:
     """Reune todas as skills factuais do MasterProfile sem invencao."""
     chunks: list[str] = [
         profile.target_role or "",
@@ -730,7 +730,7 @@ def score_job_against_profile(
         }
         return 0, breakdown, keywords
 
-    profile_skills = _collect_profile_skills(profile)
+    profile_skills = collect_profile_skills(profile)
     profile_text = _collect_profile_text(profile)
     job_tokens = _tokenize_meaningful(f"{title} {description_raw}")
     profile_tokens = _tokenize_meaningful(profile_text)
