@@ -1293,6 +1293,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "beautifulsoup4" },
     { name = "fastapi" },
+    { name = "fpdf2" },
     { name = "httpx" },
     { name = "pdfplumber" },
     { name = "pgvector" },
@@ -1307,7 +1308,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "fpdf2" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -1320,6 +1320,7 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30.0" },
     { name = "beautifulsoup4", specifier = ">=4.12.2" },
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "fpdf2", specifier = ">=2.8.1" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pdfplumber", specifier = ">=0.11.4" },
     { name = "pgvector", specifier = ">=0.3.6" },
@@ -1334,7 +1335,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "fpdf2", specifier = ">=2.8.1" },
     { name = "pytest", specifier = ">=8.3.4" },
     { name = "pytest-asyncio", specifier = ">=0.25.0" },
     { name = "ruff", specifier = ">=0.8.0" },

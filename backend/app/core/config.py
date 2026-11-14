@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     resumes_output_dir: str = "./data/resumes"
     max_resume_upload_bytes: int = 5 * 1024 * 1024
 
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.6-flash"
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1:8b"
+    llm_timeout_seconds: float = 45.0
+
     scheduler_enabled: bool = True
     scrape_sync_interval_hours: int = 6
     default_search_country: str = "Brazil"
