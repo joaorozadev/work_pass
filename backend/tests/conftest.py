@@ -42,8 +42,9 @@ settings.scheduler_enabled = False
 
 @pytest.fixture(autouse=True)
 def isolated_resumes_output_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Garante que os testes de exportacao nunca escrevam arquivos em ./data/resumes."""
+    """Garante que testes nunca gravem arquivos em ./data/resumes nem no .env real."""
     monkeypatch.setattr(settings, "resumes_output_dir", str(tmp_path / "resumes"))
+    monkeypatch.setattr(settings, "env_file_override_path", str(tmp_path / ".env"))
 
 
 @pytest.fixture(scope="session", autouse=True)
