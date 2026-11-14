@@ -106,6 +106,56 @@ async def test_kanban_create_move_reorder_update_and_delete(
 
 
 @pytest.mark.asyncio
+async def test_kanban_same_column_reorder_preserves_notes_and_patch_reindexes_source(
+    api_client: httpx.AsyncClient,
+) -> None:
+    created_ids: list[str] = []
+    for idx, company in enumerate(("Alpha_100%", "Beta Tech", "Gama Labs")):
+        res = await api_client.post(
+            "/api/v1/applications",
+            json={
+                "company_name": company,
+                "role_title": f"Engenheiro {idx}",
+                "status": "APPLIED",
+                "notes": f"Nota original {idx}",
+            },
+        )
+        assert res.status_code == 201
+        created_ids.append(res.json()["id"])
+
+    # Reordenar dentro da mesma coluna (0 -> 2) com note nao deve sobrescrever notes do card
+    move_down = await api_client.post(
+        f"/api/v1/applications/{created_ids[0]}/move",
+        json={"status": "APPLIED", "board_position": 2, "note": "Reordenado para baixo"},
+    )
+    assert move_down.status_code == 200
+    assert move_down.json()["notes"] == "Nota original 0"
+    assert move_down.json()["board_position"] == 2
+
+    applied = (await api_client.get("/api/v1/applications?status=APPLIED")).json()["items"]
+    assert [c["id"] for c in applied] == [created_ids[1], created_ids[2], created_ids[0]]
+    assert [c["board_position"] for c in applied] == [0, 1, 2]
+
+    # PATCH mudando status do card na posicao 0 deve reindexar APPLIED para [0, 1] e limpar url
+    patch_move = await api_client.patch(
+        f"/api/v1/applications/{created_ids[1]}",
+        json={"status": "SCREENING", "job_url": ""},
+    )
+    assert patch_move.status_code == 200
+    assert patch_move.json()["status"] == "SCREENING"
+    assert patch_move.json()["job_url"] is None
+
+    applied_after = (await api_client.get("/api/v1/applications?status=APPLIED")).json()["items"]
+    assert [c["id"] for c in applied_after] == [created_ids[2], created_ids[0]]
+    assert [c["board_position"] for c in applied_after] == [0, 1]
+
+    # Busca com curingas literais (% e _) nao deve casar registros alheios
+    search_resp = await api_client.get("/api/v1/applications?search=100%25")
+    assert search_resp.status_code == 200
+    assert [c["id"] for c in search_resp.json()["items"]] == [created_ids[0]]
+
+
+@pytest.mark.asyncio
 async def test_kanban_detail_links_radar_saved_job_and_email_timeline(
     api_client: httpx.AsyncClient,
     db_session: AsyncSession,

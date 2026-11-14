@@ -13,8 +13,10 @@ from sqlalchemy.orm import selectinload
 
 from app.models.application import Application
 from app.models.base import utc_now
+from app.models.email_event import EmailEvent
 from app.models.enums import ApplicationStatus
 from app.models.job_posting import JobPosting
+from app.models.tailored_resume import TailoredResume
 from app.schemas.application import (
     ApplicationCardRead,
     ApplicationCreate,
@@ -39,9 +41,13 @@ def append_status_transition(
 ) -> None:
     """Registra transicao de etapa no historico JSONB e ajusta timestamps canonicos."""
     now = changed_at or utc_now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
     history = list(application.status_history or [])
     from_status = from_status_override
-    if from_status is None and history:
+    if from_status is None and (
+        history or (application.status is not None and application.status != to_status)
+    ):
         from_status = application.status
 
     entry: dict[str, Any] = {
@@ -66,6 +72,28 @@ def _load_options():
         selectinload(Application.tailored_resumes),
         selectinload(Application.email_events),
         selectinload(Application.job_posting),
+    )
+
+
+def _card_load_options():
+    """Carrega apenas os campos resumidos necessarios para os cards do Kanban."""
+    return (
+        selectinload(Application.tailored_resumes).load_only(
+            TailoredResume.id,
+            TailoredResume.application_id,
+            TailoredResume.ats_score_after,
+            TailoredResume.created_at,
+        ),
+        selectinload(Application.email_events).load_only(
+            EmailEvent.id,
+            EmailEvent.application_id,
+            EmailEvent.subject,
+            EmailEvent.received_at,
+        ),
+        selectinload(Application.job_posting).load_only(
+            JobPosting.id,
+            JobPosting.ats_score,
+        ),
     )
 
 
@@ -185,6 +213,29 @@ def _to_detail_read(entity: Application) -> ApplicationDetailRead:
     )
 
 
+def _reindex_column_cards(cards: list[Application]) -> None:
+    """Ordena e reindexa board_position sequencialmente dentro de uma coluna."""
+    cards.sort(key=lambda c: (c.board_position, -c.last_status_change_at.timestamp()))
+    for idx, card in enumerate(cards):
+        card.board_position = idx
+
+
+async def _lock_columns_for_update(
+    session: AsyncSession,
+    statuses: set[ApplicationStatus],
+) -> list[Application]:
+    """Adquire row locks em ordem deterministica de status/id para evitar deadlocks."""
+    ordered_statuses = sorted(statuses, key=lambda s: s.value)
+    stmt = (
+        select(Application)
+        .where(Application.status.in_(ordered_statuses))
+        .order_by(Application.status.asc(), Application.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
 async def list_kanban_applications(
     session: AsyncSession,
     *,
@@ -194,7 +245,7 @@ async def list_kanban_applications(
     """Lista cards do Kanban ordenados por coluna e board_position."""
     stmt = (
         select(Application)
-        .options(*_load_options())
+        .options(*_card_load_options())
         .order_by(
             Application.status.asc(),
             Application.board_position.asc(),
@@ -204,9 +255,16 @@ async def list_kanban_applications(
     if status_filter is not None:
         stmt = stmt.where(Application.status == status_filter)
     if search and search.strip():
-        pattern = f"%{search.strip()}%"
+        escaped = (
+            search.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
         stmt = stmt.where(
-            Application.company_name.ilike(pattern) | Application.role_title.ilike(pattern)
+            Application.company_name.ilike(pattern, escape="\\")
+            | Application.role_title.ilike(pattern, escape="\\")
         )
 
     rows = list((await session.execute(stmt)).scalars().all())
@@ -286,6 +344,16 @@ async def update_application(
     """Atualiza informacoes, notas, data de acao ou etapa da candidatura."""
     entity = await get_application_entity_or_404(session, application_id, with_relations=False)
 
+    # Adquire locks com populate_existing=True antes de mutar `entity` em memoria
+    locked_cards: list[Application] = []
+    if payload.status is not None and payload.status != entity.status:
+        old_status = entity.status
+        locked_cards = await _lock_columns_for_update(session, {old_status, payload.status})
+        if entity.status != old_status and entity.status != payload.status:
+            locked_cards = await _lock_columns_for_update(
+                session, {entity.status, payload.status}
+            )
+
     if payload.company_name is not None:
         entity.company_name = payload.company_name
     if payload.role_title is not None:
@@ -302,11 +370,18 @@ async def update_application(
         entity.notes = payload.notes
 
     if payload.status is not None and payload.status != entity.status:
-        pos_stmt = select(func.coalesce(func.max(Application.board_position), -1)).where(
-            Application.status == payload.status
-        )
-        next_pos = int((await session.execute(pos_stmt)).scalar_one()) + 1
         old_status = entity.status
+        source_cards = [
+            card for card in locked_cards if card.status == old_status and card.id != entity.id
+        ]
+        _reindex_column_cards(source_cards)
+
+        target_cards = [
+            card
+            for card in locked_cards
+            if card.status == payload.status and card.id != entity.id
+        ]
+        next_pos = max((card.board_position for card in target_cards), default=-1) + 1
         entity.board_position = next_pos
         append_status_transition(
             entity,
@@ -328,25 +403,25 @@ async def move_application(
 ) -> ApplicationCardRead:
     """Move e reordena card entre colunas ou dentro da mesma coluna do Kanban."""
     moving = await get_application_entity_or_404(session, application_id, with_relations=False)
-    old_status = moving.status
     target_status = payload.status
+    locked_cards = await _lock_columns_for_update(session, {moving.status, target_status})
 
+    # Caso outro processo tenha alterado o status de `moving` antes do lock, relocka a nova origem
+    if not any(card.id == moving.id for card in locked_cards):
+        moving = await get_application_entity_or_404(session, application_id, with_relations=False)
+        locked_cards = await _lock_columns_for_update(session, {moving.status, target_status})
+
+    old_status = moving.status
     if old_status != target_status:
-        source_stmt = (
-            select(Application)
-            .where(Application.status == old_status, Application.id != moving.id)
-            .order_by(Application.board_position.asc(), Application.last_status_change_at.desc())
-        )
-        source_cards = list((await session.execute(source_stmt)).scalars().all())
-        for idx, card in enumerate(source_cards):
-            card.board_position = idx
+        source_cards = [
+            card for card in locked_cards if card.status == old_status and card.id != moving.id
+        ]
+        _reindex_column_cards(source_cards)
 
-    target_stmt = (
-        select(Application)
-        .where(Application.status == target_status, Application.id != moving.id)
-        .order_by(Application.board_position.asc(), Application.last_status_change_at.desc())
-    )
-    target_cards = list((await session.execute(target_stmt)).scalars().all())
+    target_cards = [
+        card for card in locked_cards if card.status == target_status and card.id != moving.id
+    ]
+    target_cards.sort(key=lambda c: (c.board_position, -c.last_status_change_at.timestamp()))
 
     insert_at = max(0, min(payload.board_position, len(target_cards)))
     target_cards.insert(insert_at, moving)
@@ -361,11 +436,14 @@ async def move_application(
             note=payload.note,
             from_status_override=old_status,
         )
-    elif payload.note:
-        moving.notes = payload.note
 
     await session.commit()
-    hydrated = await get_application_entity_or_404(session, moving.id, with_relations=True)
+    stmt = (
+        select(Application)
+        .where(Application.id == moving.id)
+        .options(*_card_load_options())
+    )
+    hydrated = (await session.execute(stmt)).scalar_one()
     return _to_card_read(hydrated)
 
 

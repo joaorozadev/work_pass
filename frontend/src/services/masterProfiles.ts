@@ -3,10 +3,10 @@ import type {
   MasterProfilePayload,
   MasterProfileRead,
 } from "../types/masterProfile";
-import { API_V1_BASE_URL, parseErrorMessage, requestJson } from "./api";
+import { API_V1_BASE_URL, requestJson, requestVoid } from "./api";
 
-export function listMasterProfiles(): Promise<MasterProfileRead[]> {
-  return requestJson<MasterProfileRead[]>(`${API_V1_BASE_URL}/master-profiles`);
+export function listMasterProfiles(signal?: AbortSignal): Promise<MasterProfileRead[]> {
+  return requestJson<MasterProfileRead[]>(`${API_V1_BASE_URL}/master-profiles`, { signal });
 }
 
 export function createMasterProfile(
@@ -43,12 +43,9 @@ export function setDefaultMasterProfile(
 }
 
 export async function deleteMasterProfile(profileId: string): Promise<void> {
-  const response = await fetch(`${API_V1_BASE_URL}/master-profiles/${profileId}`, {
+  return requestVoid(`${API_V1_BASE_URL}/master-profiles/${profileId}`, {
     method: "DELETE",
   });
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
 }
 
 export function importProfileFromResume(

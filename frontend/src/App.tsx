@@ -100,6 +100,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 disabled={!item.enabled}
+                aria-current={isActive ? "page" : undefined}
                 onClick={() => item.enabled && setActiveSection(item.id)}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
                   isActive

@@ -6,9 +6,16 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from app.models.enums import ApplicationStatus
+
+
+def _empty_str_to_none(value: Any) -> Any:
+    """Normaliza string vazia ou apenas espacos para None antes da validacao de HttpUrl."""
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
 
 
 class StatusHistoryEntry(BaseModel):
@@ -67,6 +74,11 @@ class ApplicationCreate(BaseModel):
     next_action_date: datetime | None = None
     notes: str | None = Field(default=None, max_length=5000)
 
+    @field_validator("job_url", mode="before")
+    @classmethod
+    def normalize_empty_job_url(cls, value: Any) -> Any:
+        return _empty_str_to_none(value)
+
 
 class ApplicationUpdate(BaseModel):
     """Atualizacao de dados, notas, prazo ou etapa de uma candidatura."""
@@ -82,6 +94,11 @@ class ApplicationUpdate(BaseModel):
     next_action_date: datetime | None = None
     notes: str | None = Field(default=None, max_length=5000)
     status_note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("job_url", mode="before")
+    @classmethod
+    def normalize_empty_job_url(cls, value: Any) -> Any:
+        return _empty_str_to_none(value)
 
 
 class ApplicationMoveRequest(BaseModel):

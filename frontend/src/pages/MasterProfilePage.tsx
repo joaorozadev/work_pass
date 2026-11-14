@@ -1,9 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  AlertCircle,
   Award,
   Briefcase,
-  CheckCircle2,
   Clock,
   GraduationCap,
   Loader2,
@@ -11,12 +9,14 @@ import {
   User,
   Wrench,
 } from "lucide-react";
+import { FeedbackBanner, type FeedbackMessage } from "../components/common/FeedbackBanner";
 import { EducationEditor } from "../components/master-profile/EducationEditor";
 import { ExperienceEditor } from "../components/master-profile/ExperienceEditor";
 import { ProfileSelectorBar } from "../components/master-profile/ProfileSelectorBar";
 import { ProjectsAndCertificationsEditor } from "../components/master-profile/ProjectsAndCertificationsEditor";
 import { ResumeImportModal } from "../components/master-profile/ResumeImportModal";
 import { SkillsEditor } from "../components/master-profile/SkillsEditor";
+import { isAbortError } from "../services/api";
 import {
   createMasterProfile,
   deleteMasterProfile,
@@ -67,10 +67,7 @@ export function MasterProfilePage() {
   const [isSaving, setIsSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
 
   const selectedProfile =
     !isNewDraft && selectedId
@@ -79,9 +76,10 @@ export function MasterProfilePage() {
 
   useEffect(() => {
     let active = true;
-    listMasterProfiles()
+    const controller = new AbortController();
+    listMasterProfiles(controller.signal)
       .then((loaded) => {
-        if (!active) {
+        if (!active || controller.signal.aborted) {
           return;
         }
         setProfiles(loaded);
@@ -97,7 +95,7 @@ export function MasterProfilePage() {
         }
       })
       .catch((err: unknown) => {
-        if (active) {
+        if (active && !isAbortError(err)) {
           setFeedback({
             kind: "error",
             text:
@@ -108,13 +106,14 @@ export function MasterProfilePage() {
         }
       })
       .finally(() => {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           setIsLoading(false);
         }
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, []);
 
@@ -250,8 +249,21 @@ export function MasterProfilePage() {
       const updated = await setDefaultMasterProfile(profileId);
       const refreshed = await listMasterProfiles();
       setProfiles(refreshed);
-      setSelectedId(updated.id);
-      setFormState(toPayload(updated));
+      if (!isNewDraft && selectedId) {
+        if (selectedId === updated.id) {
+          if (hasUnsavedChanges) {
+            setFormState((prev) => ({ ...prev, is_default: true }));
+          } else {
+            setFormState(toPayload(updated));
+          }
+        } else {
+          setFormState((prev) => ({ ...prev, is_default: false }));
+        }
+      } else if (!hasUnsavedChanges) {
+        setSelectedId(updated.id);
+        setIsNewDraft(false);
+        setFormState(toPayload(updated));
+      }
       setFeedback({
         kind: "success",
         text: `"${updated.profile_name}" agora é o perfil padrão.`,
@@ -350,26 +362,11 @@ export function MasterProfilePage() {
         onDeleteProfile={handleDelete}
       />
 
-      {feedback && (
-        <div
-          className={`mb-5 flex items-start gap-2 rounded-xl border p-3.5 text-sm ${
-            feedback.kind === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-800"
-          }`}
-        >
-          {feedback.kind === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      <FeedbackBanner feedback={feedback} className="mb-5" />
 
       <form onSubmit={handleSave} noValidate className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Seções do Perfil Mestre">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -377,6 +374,8 @@ export function MasterProfilePage() {
                 <button
                   key={tab.id}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     active
@@ -431,10 +430,11 @@ export function MasterProfilePage() {
           <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
             <div className="grid gap-4 md:grid-cols-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700">
+                <label htmlFor="mp-profile-name" className="block text-xs font-medium text-slate-700">
                   Nome da trilha do perfil *
                 </label>
                 <input
+                  id="mp-profile-name"
                   type="text"
                   value={formState.profile_name}
                   onChange={(e) => updateForm({ profile_name: e.target.value })}
@@ -444,10 +444,11 @@ export function MasterProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">
+                <label htmlFor="mp-target-role" className="block text-xs font-medium text-slate-700">
                   Cargo alvo principal
                 </label>
                 <input
+                  id="mp-target-role"
                   type="text"
                   value={formState.target_role ?? ""}
                   onChange={(e) => updateForm({ target_role: e.target.value || null })}
@@ -471,10 +472,11 @@ export function MasterProfilePage() {
 
             <div className="grid gap-4 border-t border-slate-100 pt-5 md:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">
+                <label htmlFor="mp-full-name" className="block text-xs font-medium text-slate-700">
                   Nome completo *
                 </label>
                 <input
+                  id="mp-full-name"
                   type="text"
                   value={formState.full_name}
                   onChange={(e) => updateForm({ full_name: e.target.value })}
@@ -484,8 +486,9 @@ export function MasterProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">E-mail *</label>
+                <label htmlFor="mp-email" className="block text-xs font-medium text-slate-700">E-mail *</label>
                 <input
+                  id="mp-email"
                   type="email"
                   value={formState.email}
                   onChange={(e) => updateForm({ email: e.target.value })}
@@ -495,8 +498,9 @@ export function MasterProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Telefone *</label>
+                <label htmlFor="mp-phone" className="block text-xs font-medium text-slate-700">Telefone *</label>
                 <input
+                  id="mp-phone"
                   type="text"
                   value={formState.phone}
                   onChange={(e) => updateForm({ phone: e.target.value })}
@@ -506,8 +510,9 @@ export function MasterProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Localização *</label>
+                <label htmlFor="mp-location" className="block text-xs font-medium text-slate-700">Localização *</label>
                 <input
+                  id="mp-location"
                   type="text"
                   value={formState.location}
                   onChange={(e) => updateForm({ location: e.target.value })}
@@ -517,8 +522,9 @@ export function MasterProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">LinkedIn</label>
+                <label htmlFor="mp-linkedin" className="block text-xs font-medium text-slate-700">LinkedIn</label>
                 <input
+                  id="mp-linkedin"
                   type="text"
                   value={formState.linkedin_url ?? ""}
                   onChange={(e) => updateForm({ linkedin_url: e.target.value || null })}
@@ -528,8 +534,9 @@ export function MasterProfilePage() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">GitHub</label>
+                <label htmlFor="mp-github" className="block text-xs font-medium text-slate-700">GitHub</label>
                 <input
+                  id="mp-github"
                   type="text"
                   value={formState.github_url ?? ""}
                   onChange={(e) => updateForm({ github_url: e.target.value || null })}
@@ -539,8 +546,9 @@ export function MasterProfilePage() {
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700">Portfólio / Site</label>
+                <label htmlFor="mp-portfolio" className="block text-xs font-medium text-slate-700">Portfólio / Site</label>
                 <input
+                  id="mp-portfolio"
                   type="text"
                   value={formState.portfolio_url ?? ""}
                   onChange={(e) => updateForm({ portfolio_url: e.target.value || null })}
@@ -550,10 +558,11 @@ export function MasterProfilePage() {
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700">
+                <label htmlFor="mp-base-summary" className="block text-xs font-medium text-slate-700">
                   Resumo Profissional Base
                 </label>
                 <textarea
+                  id="mp-base-summary"
                   rows={4}
                   value={formState.base_summary}
                   onChange={(e) => updateForm({ base_summary: e.target.value })}

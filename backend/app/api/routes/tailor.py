@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from pathlib import Path
 from typing import Annotated, Literal
@@ -141,10 +142,12 @@ async def download_tailored_resume(
             else (application.company_name if application is not None else "vaga")
         )
         content = TailoredContentSchema.model_validate(entity.tailored_content)
-        pdf_path, docx_path, _ = export_tailored_resume_files(
+        pdf_path, docx_path, _ = await asyncio.to_thread(
+            export_tailored_resume_files,
             resume_id=entity.id,
             company_name=company_name,
             content=content,
+            target_language=content.target_language,
         )
         entity.pdf_path = pdf_path
         entity.docx_path = docx_path

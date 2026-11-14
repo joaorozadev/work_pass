@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from urllib.parse import quote_plus
@@ -102,6 +103,7 @@ async def collect_gupy_jobs(
     collected: list[CollectedJob] = []
     seen_urls: set[str] = set()
     gupy_workplace = _work_model_to_gupy_param(work_model)
+    term_errors: list[Exception] = []
 
     async with build_httpx_client(transport=transport) as client:
         for term in search_terms:
@@ -111,25 +113,41 @@ async def collect_gupy_jobs(
             if gupy_workplace:
                 params["workplaceTypes"] = gupy_workplace
 
-            response = await client.get(url, params=params)
-            response.raise_for_status()
+            try:
+                response = await client.get(url, params=params)
+                response.raise_for_status()
 
-            content_type = response.headers.get("content-type", "").lower()
-            if "application/json" in content_type:
-                payload = response.json()
-                raw_items = payload.get("pageProps", {}).get("initialJobList", {}).get("data", [])
-            else:
-                next_data = parse_gupy_next_data_from_html(response.text)
-                raw_items = (
-                    next_data.get("props", {})
-                    .get("pageProps", {})
-                    .get("initialJobList", {})
-                    .get("data", [])
+                content_type = response.headers.get("content-type", "").lower()
+                if "application/json" in content_type:
+                    payload = response.json()
+                    raw_items = (
+                        ((payload.get("pageProps") or {}).get("initialJobList") or {}).get("data")
+                        or []
+                    )
+                else:
+                    next_data = await asyncio.to_thread(
+                        parse_gupy_next_data_from_html, response.text
+                    )
+                    raw_items = (
+                        ((next_data.get("props") or {}).get("pageProps") or {})
+                        .get("initialJobList", {})
+                        .get("data")
+                        or []
+                    )
+
+                parsed_jobs = await asyncio.to_thread(
+                    parse_gupy_job_items, raw_items, results_per_term
                 )
+            except (httpx.HTTPError, ValueError) as exc:
+                term_errors.append(exc)
+                continue
 
-            for job in parse_gupy_job_items(raw_items, limit=results_per_term):
+            for job in parsed_jobs:
                 if job.url not in seen_urls:
                     seen_urls.add(job.url)
                     collected.append(job)
+
+    if not collected and term_errors:
+        raise term_errors[0]
 
     return collected

@@ -9,18 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.router import api_router
 from app.core.config import settings
-from app.core.database import check_database_health, get_db_session
+from app.core.database import check_database_health, engine, get_db_session
 from app.core.scheduler import shutdown_scheduler, start_scheduler
 
 
 @asynccontextmanager
 async def lifespan(_application: FastAPI) -> AsyncGenerator[None, None]:
-    """Gerencia ciclo de vida do agendador APScheduler na subida e desligamento."""
+    """Gerencia ciclo de vida do agendador APScheduler e pool do banco."""
     start_scheduler()
     try:
         yield
     finally:
         shutdown_scheduler()
+        await engine.dispose()
 
 
 def create_app() -> FastAPI:

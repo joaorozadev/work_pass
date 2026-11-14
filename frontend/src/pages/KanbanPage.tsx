@@ -13,18 +13,18 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import {
-  AlertCircle,
-  CheckCircle2,
   Loader2,
   MailCheck,
   Plus,
   RefreshCw,
   Search,
 } from "lucide-react";
+import { FeedbackBanner, type FeedbackMessage } from "../components/common/FeedbackBanner";
 import { ApplicationDetailModal } from "../components/kanban/ApplicationDetailModal";
 import { KanbanCard } from "../components/kanban/KanbanCard";
 import { KanbanColumn } from "../components/kanban/KanbanColumn";
 import { NewApplicationModal } from "../components/kanban/NewApplicationModal";
+import { isAbortError } from "../services/api";
 import { listKanbanApplications, moveApplication } from "../services/applications";
 import { getImapStatus, syncImapEmailsNow } from "../services/emails";
 import type { ApplicationCardRead } from "../types/application";
@@ -48,10 +48,11 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
 
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
+
+  const isMountedRef = useRef(true);
+  const boardAbortRef = useRef<AbortController | null>(null);
+  const boardRequestSeqRef = useRef(0);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -59,25 +60,46 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
   );
 
   const loadBoard = useCallback(async () => {
+    boardAbortRef.current?.abort();
+    const controller = new AbortController();
+    boardAbortRef.current = controller;
+    const requestSeq = ++boardRequestSeqRef.current;
+
     setIsLoading(true);
     try {
       const [boardResp, statusResp] = await Promise.all([
-        listKanbanApplications({ search: searchQuery }),
-        getImapStatus().catch(() => null),
+        listKanbanApplications({ search: searchQuery }, controller.signal),
+        getImapStatus(controller.signal).catch(() => null),
       ]);
+      if (!isMountedRef.current || requestSeq !== boardRequestSeqRef.current) {
+        return;
+      }
       setCards(boardResp.items);
       if (statusResp) {
         setImapStatus(statusResp);
       }
     } catch (err: unknown) {
+      if (isAbortError(err) || !isMountedRef.current || requestSeq !== boardRequestSeqRef.current) {
+        return;
+      }
       setFeedback({
         kind: "error",
         text: err instanceof Error ? err.message : "Erro ao carregar Painel Kanban.",
       });
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && requestSeq === boardRequestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [searchQuery]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      boardAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -110,7 +132,9 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
 
   function resolveTargetColumn(overId: string): KanbanColumnId | null {
     if (overId.startsWith("col:")) {
-      return overId.replace("col:", "") as KanbanColumnId;
+      const rawColumnId = overId.slice(4);
+      const matchedColumn = KANBAN_COLUMNS.find((col) => col.id === rawColumnId);
+      return matchedColumn ? matchedColumn.id : null;
     }
     const overCard = cards.find((c) => c.id === overId);
     return overCard ? getColumnForStatus(overCard.status) : null;
@@ -171,23 +195,52 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
       return;
     }
 
-    const columnCards = cards
-      .filter((c) => getColumnForStatus(c.status) === targetColumn && c.id !== activeId);
-    let targetIndex = columnCards.length;
-    if (!overId.startsWith("col:")) {
-      const overIdx = columnCards.findIndex((c) => c.id === overId);
-      if (overIdx >= 0) {
-        targetIndex = overIdx;
+    const fullColumnCards = cards.filter(
+      (c) => getColumnForStatus(c.status) === targetColumn,
+    );
+    const otherColumnCards = fullColumnCards.filter((c) => c.id !== activeId);
+
+    let targetIndex = otherColumnCards.length;
+    if (overId === activeId) {
+      const activeIdx = fullColumnCards.findIndex((c) => c.id === activeId);
+      if (activeIdx >= 0) {
+        targetIndex = activeIdx;
+      }
+    } else if (!overId.startsWith("col:")) {
+      const overIdxInFull = fullColumnCards.findIndex((c) => c.id === overId);
+      if (overIdxInFull >= 0) {
+        targetIndex = overIdxInFull;
       }
     }
 
     const originalCard = snapshot?.find((c) => c.id === activeId);
+    const originalColumnCards = (snapshot ?? cards).filter(
+      (c) => getColumnForStatus(c.status) === targetColumn,
+    );
+    const originalIndex = originalColumnCards.findIndex((c) => c.id === activeId);
+
     if (
       originalCard &&
       getColumnForStatus(originalCard.status) === targetColumn &&
-      originalCard.board_position === targetIndex
+      originalIndex === targetIndex
     ) {
       return;
+    }
+
+    const activeCard = cards.find((c) => c.id === activeId);
+    if (activeCard) {
+      const reorderedColumn = [...otherColumnCards];
+      reorderedColumn.splice(
+        Math.max(0, Math.min(targetIndex, reorderedColumn.length)),
+        0,
+        activeCard,
+      );
+      let colCursor = 0;
+      setCards((prev) =>
+        prev.map((c) =>
+          getColumnForStatus(c.status) === targetColumn ? reorderedColumn[colCursor++] : c,
+        ),
+      );
     }
 
     try {
@@ -195,8 +248,13 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
         status: targetColumn,
         board_position: targetIndex,
       });
-      await loadBoard();
+      if (isMountedRef.current) {
+        await loadBoard();
+      }
     } catch (err: unknown) {
+      if (!isMountedRef.current) {
+        return;
+      }
       if (snapshot) {
         setCards(snapshot);
       }
@@ -237,6 +295,7 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
           <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
           <input
             type="text"
+            aria-label="Filtrar candidaturas por empresa ou cargo"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filtrar por empresa ou cargo..."
@@ -283,22 +342,7 @@ export function KanbanPage({ onOpenStudio }: KanbanPageProps = {}) {
         </div>
       </div>
 
-      {feedback && (
-        <div
-          className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs ${
-            feedback.kind === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
-          }`}
-        >
-          {feedback.kind === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      <FeedbackBanner feedback={feedback} />
 
       {isLoading ? (
         <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-20 text-sm text-slate-600">

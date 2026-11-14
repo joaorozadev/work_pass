@@ -6,12 +6,15 @@ import type {
   ApplicationUpdatePayload,
   KanbanBoardResponse,
 } from "../types/application";
-import { API_V1_BASE_URL, parseErrorMessage, requestJson } from "./api";
+import { API_V1_BASE_URL, requestJson, requestVoid } from "./api";
 
-export async function listKanbanApplications(filters?: {
-  status?: ApplicationStatus | "";
-  search?: string;
-}): Promise<KanbanBoardResponse> {
+export async function listKanbanApplications(
+  filters?: {
+    status?: ApplicationStatus | "";
+    search?: string;
+  },
+  signal?: AbortSignal,
+): Promise<KanbanBoardResponse> {
   const params = new URLSearchParams();
   if (filters?.status) {
     params.set("status", filters.status);
@@ -21,7 +24,9 @@ export async function listKanbanApplications(filters?: {
   }
   const query = params.toString();
   const suffix = query ? `?${query}` : "";
-  return requestJson<KanbanBoardResponse>(`${API_V1_BASE_URL}/applications${suffix}`);
+  return requestJson<KanbanBoardResponse>(`${API_V1_BASE_URL}/applications${suffix}`, {
+    signal,
+  });
 }
 
 export async function createManualApplication(
@@ -36,9 +41,11 @@ export async function createManualApplication(
 
 export async function getApplicationDetail(
   applicationId: string,
+  signal?: AbortSignal,
 ): Promise<ApplicationDetailRead> {
   return requestJson<ApplicationDetailRead>(
     `${API_V1_BASE_URL}/applications/${applicationId}`,
+    { signal },
   );
 }
 
@@ -71,10 +78,7 @@ export async function moveApplication(
 }
 
 export async function deleteApplication(applicationId: string): Promise<void> {
-  const response = await fetch(`${API_V1_BASE_URL}/applications/${applicationId}`, {
+  return requestVoid(`${API_V1_BASE_URL}/applications/${applicationId}`, {
     method: "DELETE",
   });
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response));
-  }
 }

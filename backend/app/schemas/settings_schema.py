@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from urllib.parse import urlparse
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class AppSettingsRead(BaseModel):
@@ -63,5 +65,31 @@ class AppSettingsUpdate(BaseModel):
     scheduler_enabled: bool | None = None
     scrape_sync_interval_hours: int | None = Field(default=None, ge=1, le=168)
     default_search_country: str | None = Field(default=None, min_length=2, max_length=80)
-    default_search_terms: list[str] | None = None
+    default_search_terms: list[str] | None = Field(default=None, max_length=6)
     inhire_tenants: list[str] | None = None
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def validate_ollama_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip().rstrip("/")
+        parsed = urlparse(clean)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(
+                "Informe uma URL valida com esquema http:// ou https:// para o Ollama."
+            )
+        return clean
+
+    @field_validator("default_search_terms")
+    @classmethod
+    def validate_default_search_terms(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = [term.strip() for term in value if term and term.strip()]
+        if len(cleaned) > 6:
+            raise ValueError("Informe no maximo 6 termos padrao de busca.")
+        for term in cleaned:
+            if len(term) > 120:
+                raise ValueError("Cada termo padrao de busca deve ter no maximo 120 caracteres.")
+        return cleaned

@@ -79,3 +79,49 @@ async def test_settings_masks_secrets_preserves_keys_and_writes_isolated_env(
     assert clear_resp.status_code == 200
     assert clear_resp.json()["groq_api_key_configured"] is False
     assert clear_resp.json()["groq_api_key_masked"] is None
+
+
+@pytest.mark.asyncio
+async def test_settings_env_quoting_rollback_on_io_failure_and_validation_bounds(
+    api_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env_path = Path(settings.env_file_override_path or "")
+    env_path.write_text("POSTGRES_USER=workpass\n", encoding="utf-8")
+
+    # Senha com '#' e espacos deve ser escrita com aspas no .env para nao virar comentario
+    put_hash = await api_client.put(
+        "/api/v1/settings",
+        json={
+            "imap_app_password": "abcd #efgh 1234",
+            "default_search_terms": ["Python #1", "Dados"],
+        },
+    )
+    assert put_hash.status_code == 200
+    env_text = env_path.read_text(encoding="utf-8")
+    assert "IMAP_APP_PASSWORD='abcd #efgh 1234'" in env_text
+    assert "DEFAULT_SEARCH_TERMS='[\"Python #1\", \"Dados\"]'" in env_text
+
+    # Limite de 6 termos de busca e validacao de esquema HTTP(S) em ollama_base_url
+    too_many_terms = await api_client.put(
+        "/api/v1/settings",
+        json={"default_search_terms": [f"Termo {i}" for i in range(7)]},
+    )
+    assert too_many_terms.status_code == 422
+
+    bad_ollama = await api_client.put(
+        "/api/v1/settings",
+        json={"ollama_base_url": "ftp://localhost:11434"},
+    )
+    assert bad_ollama.status_code == 422
+
+    # Falha de escrita em disco nao deve mutar singleton settings em memoria
+    previous_host = settings.imap_host
+
+    def fail_upsert(_path: Path, _updates: dict[str, str]) -> None:
+        raise OSError("Disco cheio simulado")
+
+    monkeypatch.setattr("app.services.settings_service._upsert_env_variables", fail_upsert)
+    with pytest.raises(OSError):
+        await api_client.put("/api/v1/settings", json={"imap_host": "imap.fail.example.com"})
+    assert settings.imap_host == previous_host

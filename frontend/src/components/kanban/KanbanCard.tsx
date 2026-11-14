@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import {
   Building2,
@@ -18,7 +19,7 @@ interface KanbanCardProps {
   isOverlay?: boolean;
 }
 
-export function KanbanCard({
+export const KanbanCard = memo(function KanbanCard({
   card,
   onOpenDetail,
   isOverlay = false,
@@ -160,4 +161,4 @@ export function KanbanCard({
       )}
     </div>
   );
-}
+});

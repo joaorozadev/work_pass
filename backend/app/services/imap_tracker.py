@@ -10,6 +10,7 @@ import imaplib
 import json
 import logging
 import re
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,7 +21,7 @@ from typing import Any, Protocol
 import httpx
 from bs4 import BeautifulSoup
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -111,6 +112,43 @@ RECRUITMENT_SUBJECT_TERMS: tuple[str, ...] = (
     "technical assessment",
     "offer letter",
 )
+
+_RECRUITMENT_SUBJECT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (term, re.compile(rf"\b{re.escape(term)}\b")) for term in RECRUITMENT_SUBJECT_TERMS
+)
+
+_DISCARDED_UIDS_LIMIT = 5000
+_discarded_uids_cache: dict[str, set[str]] = {}
+_discarded_uids_order: dict[str, deque[str]] = {}
+
+
+def reset_imap_discarded_cache() -> None:
+    """Limpa cache em memoria de UIDs descartados (usado entre testes isolados)."""
+    _discarded_uids_cache.clear()
+    _discarded_uids_order.clear()
+
+
+def _remember_discarded_uid(account_key: str, message_uid: str) -> None:
+    bucket = _discarded_uids_cache.setdefault(account_key, set())
+    if message_uid in bucket:
+        return
+    order = _discarded_uids_order.setdefault(account_key, deque())
+    while len(bucket) >= _DISCARDED_UIDS_LIMIT and order:
+        oldest = order.popleft()
+        bucket.discard(oldest)
+    bucket.add(message_uid)
+    order.append(message_uid)
+
+
+def _compile_company_patterns(
+    known_companies_normalized: set[str],
+) -> list[tuple[str, re.Pattern[str]]]:
+    return [
+        (company, re.compile(rf"\b{re.escape(company)}\b"))
+        for company in known_companies_normalized
+        if len(company) >= 3
+    ]
+
 
 _STAGE_PROGRESS_ORDER: dict[ApplicationStatus, int] = {
     ApplicationStatus.SAVED: 0,
@@ -262,23 +300,40 @@ def _domain_matches_known_ats(sender_domain: str) -> bool:
 def passes_local_privacy_filter(
     parsed: ParsedEmailMessage,
     known_companies_normalized: set[str],
+    *,
+    compiled_companies: list[tuple[str, re.Pattern[str]]] | None = None,
 ) -> tuple[bool, str | None]:
     """Filtra localmente em memoria para bloquear e-mails pessoais/bancarios antes da LLM."""
     if _domain_matches_known_ats(parsed.sender_domain):
         return True, f"ats_domain:{parsed.sender_domain}"
 
     subject_norm = strip_accents_lower(parsed.subject)
-    for term in RECRUITMENT_SUBJECT_TERMS:
-        if term in subject_norm:
+    for term, pattern in _RECRUITMENT_SUBJECT_PATTERNS:
+        if pattern.search(subject_norm):
             return True, f"subject_keyword:{term}"
 
-    haystack = strip_accents_lower(
-        f"{parsed.sender_email} {parsed.sender_name or ''} "
-        f"{parsed.subject} {parsed.body_text[:1000]}"
+    sender_subject_norm = strip_accents_lower(
+        f"{parsed.sender_email} {parsed.sender_name or ''} {parsed.subject}"
     )
-    for company in known_companies_normalized:
-        if len(company) >= 3 and re.search(rf"\b{re.escape(company)}\b", haystack):
-            return True, f"company_match:{company}"
+    body_norm = strip_accents_lower(parsed.body_text[:1000])
+    body_has_recruitment_term = any(
+        pattern.search(body_norm) for _, pattern in _RECRUITMENT_SUBJECT_PATTERNS
+    )
+
+    company_patterns = (
+        compiled_companies
+        if compiled_companies is not None
+        else _compile_company_patterns(known_companies_normalized)
+    )
+    for company, pattern in company_patterns:
+        if len(company) <= 4:
+            if pattern.search(sender_subject_norm):
+                return True, f"company_match:{company}"
+            if body_has_recruitment_term and pattern.search(body_norm):
+                return True, f"company_match:{company}"
+        else:
+            if pattern.search(sender_subject_norm) or pattern.search(body_norm):
+                return True, f"company_match:{company}"
 
     return False, None
 
@@ -442,15 +497,15 @@ def _fetch_recent_emails_sync(
             else str(search_data[0])
         )
         uids = [tok.strip() for tok in raw_uid_line.split() if tok.strip().isdigit()]
-        # Mais recentes primeiro respeitando teto por execucao
-        recent_uids = list(reversed(uids[-max_messages:]))
+        uid_pairs = [(raw_uid, f"{host.lower()}:{uidvalidity}:{raw_uid}") for raw_uid in uids]
+        unseen_pairs = [
+            (raw_uid, comp_uid) for raw_uid, comp_uid in uid_pairs if comp_uid not in known_uids
+        ]
+        skipped_existing = len(uid_pairs) - len(unseen_pairs)
+        # Mais recentes nao processados primeiro respeitando teto por execucao
+        recent_pairs = list(reversed(unseen_pairs[-max_messages:]))
 
-        for raw_uid in recent_uids:
-            composite_uid = f"{host.lower()}:{uidvalidity}:{raw_uid}"
-            if composite_uid in known_uids:
-                skipped_existing += 1
-                continue
-
+        for raw_uid, composite_uid in recent_pairs:
             fetch_status, fetch_data = conn.uid("fetch", raw_uid, "(BODY.PEEK[])")
             if fetch_status != "OK" or not fetch_data:
                 continue
@@ -590,6 +645,16 @@ def _build_classifier_prompts(
     return system_prompt, user_prompt
 
 
+def _parse_is_recruitment_flag(raw_value: Any) -> bool:
+    if isinstance(raw_value, bool):
+        return raw_value
+    if isinstance(raw_value, (int, float)):
+        return bool(raw_value)
+    if isinstance(raw_value, str):
+        return raw_value.strip().lower() in {"true", "1", "sim", "yes"}
+    return False
+
+
 async def sync_imap_emails(
     session: AsyncSession,
     *,
@@ -615,7 +680,11 @@ async def sync_imap_emails(
         )
 
     effective_lookback = lookback_days or max(1, settings.imap_lookback_days)
+    account_key = f"{host.lower()}:{user.lower()}"
     known_uids = set((await session.execute(select(EmailEvent.message_uid))).scalars().all())
+    discarded_uids = _discarded_uids_cache.get(account_key, set())
+    skip_uids = known_uids | discarded_uids
+
     applications = list(
         (
             await session.execute(
@@ -630,6 +699,7 @@ async def sync_imap_emails(
         for app in applications
         if normalize_company_name(app.company_name)
     }
+    compiled_companies = _compile_company_patterns(known_companies)
 
     factory = imap_factory or _default_imap_factory
     try:
@@ -641,7 +711,7 @@ async def sync_imap_emails(
             app_password=password,
             lookback_days=effective_lookback,
             max_messages=max_messages,
-            known_uids=known_uids,
+            known_uids=skip_uids,
             imap_factory=factory,
         )
     except imaplib.IMAP4.error as exc:
@@ -662,130 +732,168 @@ async def sync_imap_emails(
         already_processed_skipped=skipped_existing,
     )
 
-    for parsed in new_messages:
-        if parsed.message_uid in known_uids:
-            report.already_processed_skipped += 1
-            continue
+    llm_timeout = httpx.Timeout(settings.llm_timeout_seconds)
+    async with httpx.AsyncClient(timeout=llm_timeout, transport=llm_transport) as llm_client:
+        for parsed in new_messages:
+            if parsed.message_uid in skip_uids:
+                report.already_processed_skipped += 1
+                continue
 
-        allowed, _reason = passes_local_privacy_filter(parsed, known_companies)
-        if not allowed:
-            report.privacy_filtered_skipped += 1
-            continue
-
-        sys_prompt, usr_prompt = _build_classifier_prompts(parsed, applications)
-        try:
-            llm_res = await generate_structured_json(
-                system_prompt=sys_prompt,
-                user_prompt=usr_prompt,
-                transport=llm_transport,
+            allowed, _reason = passes_local_privacy_filter(
+                parsed,
+                known_companies,
+                compiled_companies=compiled_companies,
             )
-        except LLMRouterError as exc:
-            report.llm_failures += 1
-            report.warnings.append(f"'{parsed.subject[:60]}': {exc}")
-            continue
+            if not allowed:
+                _remember_discarded_uid(account_key, parsed.message_uid)
+                skip_uids.add(parsed.message_uid)
+                report.privacy_filtered_skipped += 1
+                continue
 
-        payload = llm_res.payload
-        is_recruitment = bool(payload.get("is_recruitment_related", True))
-        try:
-            confidence = float(payload.get("confidence_score", 0.0))
-        except (TypeError, ValueError):
-            confidence = 0.0
-        confidence = max(0.0, min(1.0, confidence))
+            sys_prompt, usr_prompt = _build_classifier_prompts(parsed, applications)
+            try:
+                llm_res = await generate_structured_json(
+                    system_prompt=sys_prompt,
+                    user_prompt=usr_prompt,
+                    client=llm_client,
+                )
+            except LLMRouterError as exc:
+                report.llm_failures += 1
+                report.warnings.append(f"'{parsed.subject[:60]}': {exc}")
+                continue
 
-        if not is_recruitment or confidence < 0.55:
-            report.privacy_filtered_skipped += 1
-            continue
+            payload = llm_res.payload
+            is_recruitment = _parse_is_recruitment_flag(payload.get("is_recruitment_related"))
+            try:
+                confidence = float(payload.get("confidence_score", 0.0))
+            except (TypeError, ValueError):
+                confidence = 0.0
+            confidence = max(0.0, min(1.0, confidence))
 
-        company_name = str(payload.get("company_name") or "").strip()[:255]
-        if not company_name:
-            domain_prefix = parsed.sender_domain.split(".")[0].capitalize()
-            company_name = domain_prefix or "Empresa via E-mail"
+            if not is_recruitment or confidence < 0.55:
+                _remember_discarded_uid(account_key, parsed.message_uid)
+                skip_uids.add(parsed.message_uid)
+                report.privacy_filtered_skipped += 1
+                continue
 
-        role_title = str(payload.get("role_title") or "").strip()[:255] or parsed.subject[:180]
-        detected_status = _parse_detected_status(payload.get("detected_status"))
+            company_name = str(payload.get("company_name") or "").strip()[:255]
+            if not company_name:
+                domain_prefix = parsed.sender_domain.split(".")[0].capitalize()
+                company_name = domain_prefix or "Empresa via E-mail"
 
-        raw_link = str(payload.get("interview_link") or "").strip()
-        interview_link = raw_link if raw_link.startswith(("http://", "https://")) else None
-        metadata = {
-            "interview_link": interview_link,
-            "deadline": str(payload.get("deadline") or "").strip() or None,
-            "recruiter_name": str(payload.get("recruiter_name") or "").strip() or None,
-            "action_required": str(payload.get("action_required") or "").strip() or None,
-            "summary": str(payload.get("summary") or "").strip()[:600] or parsed.subject,
-            "llm_provider_used": llm_res.provider_used,
-        }
+            role_title = str(payload.get("role_title") or "").strip()[:255] or parsed.subject[:180]
+            detected_status = _parse_detected_status(payload.get("detected_status"))
 
-        matched_app = _match_existing_application(
-            applications,
-            company_name=company_name,
-            role_title=role_title,
-            sender_domain=parsed.sender_domain,
-        )
+            raw_link = str(payload.get("interview_link") or "").strip()
+            interview_link = raw_link if raw_link.startswith(("http://", "https://")) else None
+            metadata = {
+                "interview_link": interview_link,
+                "deadline": str(payload.get("deadline") or "").strip() or None,
+                "recruiter_name": str(payload.get("recruiter_name") or "").strip() or None,
+                "action_required": str(payload.get("action_required") or "").strip() or None,
+                "summary": str(payload.get("summary") or "").strip()[:600] or parsed.subject,
+                "llm_provider_used": llm_res.provider_used,
+            }
 
-        if matched_app is None:
-            now = utc_now()
-            matched_app = Application(
-                job_posting_id=None,
+            matched_app = _match_existing_application(
+                applications,
                 company_name=company_name,
                 role_title=role_title,
-                job_url=interview_link,
-                platform="E-mail (IMAP)",
-                status=detected_status,
-                board_position=0,
-                applied_at=parsed.received_at
-                if detected_status != ApplicationStatus.SAVED
-                else None,
-                created_at=now,
-                last_status_change_at=now,
-                status_history=[],
+                sender_domain=parsed.sender_domain,
             )
-            append_status_transition(
-                matched_app,
-                to_status=detected_status,
-                source="imap",
-                note=f"Card criado automaticamente via e-mail: {parsed.subject[:120]}",
-                changed_at=now,
-                from_status_override=None,
-            )
-            session.add(matched_app)
-            await session.flush()
-            applications.insert(0, matched_app)
-            norm_comp = normalize_company_name(company_name)
-            if norm_comp:
-                known_companies.add(norm_comp)
-            report.applications_created += 1
-        elif _should_advance_status(matched_app.status, detected_status):
-            old_status = matched_app.status
-            append_status_transition(
-                matched_app,
-                to_status=detected_status,
-                source="imap",
-                note=(
-                    f"E-mail '{parsed.subject[:100]}' detectou avanco para {detected_status.value}."
-                ),
-                from_status_override=old_status,
-            )
-            report.applications_updated += 1
-        else:
-            report.applications_updated += 1
 
-        event = EmailEvent(
-            application_id=matched_app.id,
-            message_uid=parsed.message_uid,
-            sender_email=parsed.sender_email,
-            sender_name=parsed.sender_name,
-            subject=parsed.subject,
-            received_at=parsed.received_at,
-            snippet=(parsed.body_text[:800] or parsed.subject),
-            detected_status=detected_status,
-            confidence_score=confidence,
-            extracted_metadata=metadata,
-        )
-        session.add(event)
-        known_uids.add(parsed.message_uid)
-        report.classified_count += 1
+            created_new = False
+            advanced_status = False
+            try:
+                if matched_app is None:
+                    now = utc_now()
+                    pos_stmt = select(
+                        func.coalesce(func.max(Application.board_position), -1)
+                    ).where(Application.status == detected_status)
+                    next_pos = int((await session.execute(pos_stmt)).scalar_one()) + 1
+                    matched_app = Application(
+                        job_posting_id=None,
+                        company_name=company_name,
+                        role_title=role_title,
+                        job_url=interview_link,
+                        platform="E-mail (IMAP)",
+                        status=detected_status,
+                        board_position=next_pos,
+                        applied_at=parsed.received_at
+                        if detected_status != ApplicationStatus.SAVED
+                        else None,
+                        created_at=now,
+                        last_status_change_at=now,
+                        status_history=[],
+                    )
+                    append_status_transition(
+                        matched_app,
+                        to_status=detected_status,
+                        source="imap",
+                        note=f"Card criado automaticamente via e-mail: {parsed.subject[:120]}",
+                        changed_at=now,
+                        from_status_override=None,
+                    )
+                    session.add(matched_app)
+                    await session.flush()
+                    created_new = True
+                elif _should_advance_status(matched_app.status, detected_status):
+                    old_status = matched_app.status
+                    append_status_transition(
+                        matched_app,
+                        to_status=detected_status,
+                        source="imap",
+                        note=(
+                            f"E-mail '{parsed.subject[:100]}' detectou avanco para "
+                            f"{detected_status.value}."
+                        ),
+                        from_status_override=old_status,
+                    )
+                    advanced_status = True
 
-    await session.commit()
+                event = EmailEvent(
+                    application_id=matched_app.id,
+                    message_uid=parsed.message_uid,
+                    sender_email=parsed.sender_email,
+                    sender_name=parsed.sender_name,
+                    subject=parsed.subject,
+                    received_at=parsed.received_at,
+                    snippet=(parsed.body_text[:800] or parsed.subject),
+                    detected_status=detected_status,
+                    confidence_score=confidence,
+                    extracted_metadata=metadata,
+                )
+                session.add(event)
+                await session.commit()
+            except Exception as exc:
+                await session.rollback()
+                logger.exception(
+                    "Falha ao persistir evento IMAP uid=%s: %s",
+                    parsed.message_uid,
+                    exc,
+                )
+                report.warnings.append(
+                    f"Erro ao salvar evento de '{parsed.subject[:60]}': {type(exc).__name__}"
+                )
+                continue
+
+            if created_new:
+                applications.insert(0, matched_app)
+                norm_comp = normalize_company_name(company_name)
+                if norm_comp and norm_comp not in known_companies:
+                    known_companies.add(norm_comp)
+                    if len(norm_comp) >= 3:
+                        compiled_companies.append(
+                            (norm_comp, re.compile(rf"\b{re.escape(norm_comp)}\b"))
+                        )
+                report.applications_created += 1
+            elif advanced_status:
+                report.applications_updated += 1
+
+            known_uids.add(parsed.message_uid)
+            skip_uids.add(parsed.message_uid)
+            report.classified_count += 1
+
     report.finished_at = utc_now()
     return report
 

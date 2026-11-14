@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   BookmarkCheck,
   BookmarkPlus,
@@ -18,6 +19,7 @@ import {
   type JobPostingRead,
 } from "../../types/jobPosting";
 import { formatDateTimeBRT } from "../../utils/date";
+import { isSafeHttpUrl } from "../../utils/url";
 
 interface JobCardProps {
   job: JobPostingRead;
@@ -38,7 +40,7 @@ function getScoreBadgeClasses(score: number): string {
   return "border-slate-200 bg-slate-100 text-slate-700";
 }
 
-export function JobCard({
+export const JobCard = memo(function JobCard({
   job,
   isBusyAction,
   onOpenDetail,
@@ -48,7 +50,7 @@ export function JobCard({
 }: JobCardProps) {
   const matched = job.ats_breakdown.matched_skills ?? [];
   const missing = job.ats_breakdown.missing_skills ?? [];
-  const isHttpUrl = job.url.startsWith("http://") || job.url.startsWith("https://");
+  const isHttpUrl = isSafeHttpUrl(job.url);
 
   return (
     <article
@@ -230,4 +232,4 @@ export function JobCard({
       </div>
     </article>
   );
-}
+});

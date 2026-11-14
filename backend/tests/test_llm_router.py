@@ -129,3 +129,29 @@ async def test_llm_router_skips_unconfigured_keys_and_raises_helpful_error_when_
     assert "GEMINI_API_KEY" in msg
     assert "Ollama" in msg
     assert len(exc_info.value.attempts) == 3
+
+
+@pytest.mark.asyncio
+async def test_llm_router_raw_decode_handles_backticks_and_trailing_braces() -> None:
+    noisy_output = (
+        "Segue analise solicitada:\n"
+        "```json\n"
+        '{"summary": "Use `FastAPI` com {async}", "score": 90}\n'
+        "```\n"
+        "Observacao extra {ignorar este bloco}."
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "generativelanguage.googleapis.com" in request.url.host:
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": noisy_output}]}}]},
+            )
+        return httpx.Response(500)
+
+    res = await generate_structured_json(
+        system_prompt="JSON",
+        user_prompt="Teste",
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.payload == {"summary": "Use `FastAPI` com {async}", "score": 90}

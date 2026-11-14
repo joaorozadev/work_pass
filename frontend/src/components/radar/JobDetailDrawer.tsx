@@ -18,6 +18,8 @@ import {
   type JobPostingRead,
 } from "../../types/jobPosting";
 import { formatDateTimeBRT } from "../../utils/date";
+import { isSafeHttpUrl } from "../../utils/url";
+import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface JobDetailDrawerProps {
   job: JobPostingRead | null;
@@ -62,6 +64,8 @@ export function JobDetailDrawer({
   onSaveToKanban,
   onOpenStudio,
 }: JobDetailDrawerProps) {
+  useEscapeKey(Boolean(job), onClose);
+
   if (!job) {
     return null;
   }
@@ -70,7 +74,7 @@ export function JobDetailDrawer({
   const matched = breakdown.matched_skills ?? [];
   const missing = breakdown.missing_skills ?? [];
   const recommendations = breakdown.recommendations ?? [];
-  const isHttpUrl = job.url.startsWith("http://") || job.url.startsWith("https://");
+  const isHttpUrl = isSafeHttpUrl(job.url);
 
   return (
     <div
@@ -279,7 +283,7 @@ export function JobDetailDrawer({
               {job.is_saved_application ? (
                 <>
                   <BookmarkCheck className="h-4 w-4" />
-                  <span>Salva no Kanban (Salva)</span>
+                  <span>Salva no Kanban (Salvas)</span>
                 </>
               ) : (
                 <>

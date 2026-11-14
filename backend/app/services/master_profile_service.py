@@ -4,11 +4,33 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utc_now
 from app.models.master_profile import MasterProfile
 from app.schemas.master_profile import MasterProfileCreate, MasterProfileUpdate
+
+
+async def _commit_or_conflict(
+    session: AsyncSession,
+    *,
+    profile_name: str | None = None,
+) -> None:
+    """Executa commit convertendo violacoes de unicidade concorrentes em HTTP 409."""
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        err_text = str(exc.orig).lower() if exc.orig is not None else str(exc).lower()
+        if "profile_name" in err_text and profile_name:
+            detail = f"Ja existe um Perfil Mestre cadastrado com o nome '{profile_name}'."
+        else:
+            detail = "Conflito concorrente ao salvar Perfil Mestre. Tente novamente."
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=detail,
+        ) from exc
 
 
 async def _ensure_unique_profile_name(
@@ -101,7 +123,7 @@ async def create_master_profile(
         updated_at=now,
     )
     session.add(profile)
-    await session.commit()
+    await _commit_or_conflict(session, profile_name=payload.profile_name)
     await session.refresh(profile)
     return profile
 
@@ -140,7 +162,7 @@ async def replace_master_profile(
     if was_default and not payload.is_default:
         await _promote_fallback_default_or_keep(session, profile)
 
-    await session.commit()
+    await _commit_or_conflict(session, profile_name=payload.profile_name)
     await session.refresh(profile)
     return profile
 
@@ -163,21 +185,15 @@ async def update_master_profile(
     if updates.get("is_default") is True and not was_default:
         await _clear_default_flag(session)
 
-    json_list_fields = {"experiences", "education", "projects", "certifications"}
     for field_name, field_value in updates.items():
-        if field_name in json_list_fields and field_value is not None:
-            setattr(profile, field_name, field_value)
-        elif field_name == "skills" and field_value is not None:
-            profile.skills = field_value
-        else:
-            setattr(profile, field_name, field_value)
+        setattr(profile, field_name, field_value)
 
     profile.updated_at = utc_now()
 
     if was_default and updates.get("is_default") is False:
         await _promote_fallback_default_or_keep(session, profile)
 
-    await session.commit()
+    await _commit_or_conflict(session, profile_name=updates.get("profile_name"))
     await session.refresh(profile)
     return profile
 
@@ -187,6 +203,7 @@ async def _promote_fallback_default_or_keep(
     current_profile: MasterProfile,
 ) -> None:
     """Se o perfil padrao for desmarcado, promove outro ou mantem o atual se for unico."""
+    await session.flush()
     other_res = await session.execute(
         select(MasterProfile)
         .where(MasterProfile.id != current_profile.id)
@@ -210,7 +227,7 @@ async def set_default_master_profile(
         await _clear_default_flag(session)
         profile.is_default = True
         profile.updated_at = utc_now()
-        await session.commit()
+        await _commit_or_conflict(session, profile_name=profile.profile_name)
         await session.refresh(profile)
     return profile
 

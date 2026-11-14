@@ -248,3 +248,109 @@ async def test_tailor_api_providers_status_and_error_handling(
     )
     assert err_resp.status_code == 503
     assert "Sem provedores configurados" in err_resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_tailor_preserves_target_language_en_across_patch_and_downloads(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile_resp = await api_client.post(
+        "/api/v1/master-profiles",
+        json={
+            "profile_name": "Global Backend",
+            "target_role": "Senior Python Engineer",
+            "is_default": True,
+            "full_name": "Joao Silva",
+            "email": "joao@example.com",
+            "phone": "+55 11 98888-7777",
+            "location": "Sao Paulo, Brazil",
+            "base_summary": "Backend Engineer working with Python, FastAPI and PostgreSQL.",
+            "experiences": [
+                {
+                    "company": "GlobalPay",
+                    "role": "Backend Engineer",
+                    "start_date": "2023-01",
+                    "is_current": True,
+                    "technologies": ["Python", "FastAPI", "PostgreSQL"],
+                    "bullets": ["Built asynchronous REST APIs with FastAPI and PostgreSQL."],
+                }
+            ],
+            "skills": {"languages": ["Python", "SQL"], "frameworks": ["FastAPI"]},
+        },
+    )
+    assert profile_resp.status_code == 201
+
+    job = JobPosting(
+        dedup_hash=compute_dedup_hash(company_name="RemoteUS", title="Senior Python Engineer"),
+        source=JobSource.LINKEDIN,
+        title="Senior Python Engineer",
+        company_name="RemoteUS",
+        location="Remote",
+        work_model=WorkModel.REMOTE,
+        url="https://linkedin.com/jobs/view/777",
+        description_raw="Python, FastAPI, PostgreSQL.",
+        extracted_keywords=extract_job_keywords(
+            "Senior Python Engineer", "Python, FastAPI, PostgreSQL."
+        ),
+        ats_score=85,
+        ats_breakdown={},
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    async def fake_llm(**_kwargs: object) -> LLMResult:
+        return LLMResult(
+            provider_used="gemini-3.6-flash",
+            attempts=[{"provider": "gemini", "status": "sucesso"}],
+            payload={
+                "headline": "Senior Python Engineer",
+                "summary": "Backend Engineer working with Python, FastAPI and PostgreSQL.",
+                "selected_experiences": [
+                    {
+                        "source_index": 0,
+                        "technologies": ["Python", "FastAPI", "PostgreSQL"],
+                        "bullets": ["Built asynchronous REST APIs with FastAPI and PostgreSQL."],
+                    }
+                ],
+                "highlighted_skills": ["Python", "FastAPI", "PostgreSQL"],
+                "recruiter_pitch": "Hello! Strong Python and FastAPI background.",
+                "why_company_answer": "Excited about RemoteUS scale.",
+            },
+        )
+
+    monkeypatch.setattr("app.services.tailor_service.generate_structured_json", fake_llm)
+
+    gen_resp = await api_client.post(
+        "/api/v1/tailor/generate",
+        json={"job_posting_id": str(job.id), "target_language": "en"},
+    )
+    assert gen_resp.status_code == 201
+    created = gen_resp.json()
+    resume_id = created["id"]
+    assert created["tailored_content"]["target_language"] == "en"
+    assert "PROFESSIONAL SUMMARY" in created["html_preview"]
+
+    updated_content = dict(created["tailored_content"])
+    updated_content["summary"] = (
+        "Senior Backend Engineer focused on Python, FastAPI and PostgreSQL."
+    )
+    patch_resp = await api_client.patch(
+        f"/api/v1/tailor/{resume_id}",
+        json={"tailored_content": updated_content},
+    )
+    assert patch_resp.status_code == 200
+    patched = patch_resp.json()
+    assert patched["tailored_content"]["target_language"] == "en"
+    assert "PROFESSIONAL SUMMARY" in patched["html_preview"]
+    assert "RESUMO PROFISSIONAL" not in patched["html_preview"]
+
+    # Forca regeneracao sob demanda no download verificando idioma 'en' no DOCX
+    Path(patched["docx_path"]).unlink()
+    docx_resp = await api_client.get(f"/api/v1/tailor/{resume_id}/download/docx")
+    assert docx_resp.status_code == 200
+    doc = Document(io.BytesIO(docx_resp.content))
+    docx_text = "\n".join(p.text for p in doc.paragraphs)
+    assert "PROFESSIONAL SUMMARY" in docx_text
+    assert "RESUMO PROFISSIONAL" not in docx_text

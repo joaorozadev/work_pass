@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { isAbortError } from "../../services/api";
 import {
   deleteApplication,
   getApplicationDetail,
@@ -24,12 +25,18 @@ import type {
   ApplicationDetailRead,
   ApplicationStatus,
 } from "../../types/application";
-import { APPLICATION_STATUS_LABELS, getStatusLabel } from "../../utils/applicationStatus";
+import {
+  APPLICATION_STATUS_LABELS,
+  ORDERED_APPLICATION_STATUSES,
+  getStatusLabel,
+} from "../../utils/applicationStatus";
 import {
   formatDateTimeBRT,
   fromDateTimeLocalBRT,
   toDateTimeLocalBRT,
 } from "../../utils/date";
+import { isSafeHttpUrl } from "../../utils/url";
+import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface ApplicationDetailModalProps {
   applicationId: string | null;
@@ -38,18 +45,6 @@ interface ApplicationDetailModalProps {
   onDeleted: () => void;
   onOpenStudio?: (context: { jobId?: string | null; applicationId?: string }) => void;
 }
-
-const ORDERED_STATUSES: ApplicationStatus[] = [
-  "SAVED",
-  "TAILORING",
-  "APPLIED",
-  "SCREENING",
-  "TECHNICAL_TEST",
-  "INTERVIEW",
-  "OFFER",
-  "REJECTED",
-  "WITHDRAWN",
-];
 
 const SOURCE_LABELS: Record<string, string> = {
   manual: "Movimentação manual",
@@ -88,14 +83,15 @@ export function ApplicationDetailModal({
       return;
     }
     let active = true;
+    const controller = new AbortController();
     setIsLoading(true);
     setError(null);
     setSavedNotice(null);
     setConfirmDelete(false);
 
-    getApplicationDetail(applicationId)
+    getApplicationDetail(applicationId, controller.signal)
       .then((data) => {
-        if (!active) {
+        if (!active || controller.signal.aborted) {
           return;
         }
         setDetail(data);
@@ -108,22 +104,25 @@ export function ApplicationDetailModal({
         setNotes(data.notes ?? "");
       })
       .catch((err: unknown) => {
-        if (active) {
+        if (active && !isAbortError(err)) {
           setError(
             err instanceof Error ? err.message : "Erro ao carregar detalhes da candidatura.",
           );
         }
       })
       .finally(() => {
-        if (active) {
+        if (active && !controller.signal.aborted) {
           setIsLoading(false);
         }
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [applicationId]);
+
+  useEscapeKey(Boolean(applicationId) && !isSaving && !isDeleting, onClose);
 
   if (!applicationId) {
     return null;
@@ -228,10 +227,11 @@ export function ApplicationDetailModal({
               <section className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label htmlFor="app-detail-company" className="mb-1 block text-xs font-medium text-slate-700">
                       Empresa
                     </label>
                     <input
+                      id="app-detail-company"
                       type="text"
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
@@ -239,10 +239,11 @@ export function ApplicationDetailModal({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label htmlFor="app-detail-role" className="mb-1 block text-xs font-medium text-slate-700">
                       Cargo
                     </label>
                     <input
+                      id="app-detail-role"
                       type="text"
                       value={roleTitle}
                       onChange={(e) => setRoleTitle(e.target.value)}
@@ -253,15 +254,16 @@ export function ApplicationDetailModal({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label htmlFor="app-detail-status" className="mb-1 block text-xs font-medium text-slate-700">
                       Etapa atual
                     </label>
                     <select
+                      id="app-detail-status"
                       value={status}
                       onChange={(e) => setStatus(e.target.value as ApplicationStatus)}
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
                     >
-                      {ORDERED_STATUSES.map((st) => (
+                      {ORDERED_APPLICATION_STATUSES.map((st) => (
                         <option key={st} value={st}>
                           {APPLICATION_STATUS_LABELS[st]}
                         </option>
@@ -270,10 +272,11 @@ export function ApplicationDetailModal({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label htmlFor="app-detail-platform" className="mb-1 block text-xs font-medium text-slate-700">
                       Portal / Plataforma
                     </label>
                     <input
+                      id="app-detail-platform"
                       type="text"
                       value={platform}
                       onChange={(e) => setPlatform(e.target.value)}
@@ -282,10 +285,11 @@ export function ApplicationDetailModal({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                    <label htmlFor="app-detail-next-action" className="mb-1 block text-xs font-medium text-slate-700">
                       Próxima ação / Prazo (BRT)
                     </label>
                     <input
+                      id="app-detail-next-action"
                       type="datetime-local"
                       value={nextActionLocal}
                       onChange={(e) => setNextActionLocal(e.target.value)}
@@ -295,18 +299,19 @@ export function ApplicationDetailModal({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label htmlFor="app-detail-url" className="mb-1 block text-xs font-medium text-slate-700">
                     Link da vaga / reunião
                   </label>
                   <div className="flex gap-2">
                     <input
+                      id="app-detail-url"
                       type="url"
                       value={jobUrl}
                       onChange={(e) => setJobUrl(e.target.value)}
                       placeholder="https://..."
                       className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
                     />
-                    {jobUrl.startsWith("http") && (
+                    {isSafeHttpUrl(jobUrl) && (
                       <a
                         href={jobUrl}
                         target="_blank"
@@ -321,10 +326,11 @@ export function ApplicationDetailModal({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                  <label htmlFor="app-detail-notes" className="mb-1 block text-xs font-medium text-slate-700">
                     Notas pessoais e acompanhamento
                   </label>
                   <textarea
+                    id="app-detail-notes"
                     rows={3}
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
@@ -474,7 +480,7 @@ export function ApplicationDetailModal({
                                   <span>Prazo: {deadline}</span>
                                 </span>
                               )}
-                              {interviewLink && (
+                              {isSafeHttpUrl(interviewLink) && interviewLink && (
                                 <a
                                   href={interviewLink}
                                   target="_blank"

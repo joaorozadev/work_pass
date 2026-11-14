@@ -1,3 +1,6 @@
+import type { ApplicationStatus } from "./application";
+export type { ApplicationStatus };
+
 export type JobSource =
   | "LINKEDIN"
   | "GUPY"
@@ -9,17 +12,6 @@ export type JobSource =
   | "MANUAL_URL";
 
 export type WorkModel = "REMOTE" | "HYBRID" | "ONSITE" | "UNSPECIFIED";
-
-export type ApplicationStatus =
-  | "SAVED"
-  | "TAILORING"
-  | "APPLIED"
-  | "SCREENING"
-  | "TECHNICAL_TEST"
-  | "INTERVIEW"
-  | "OFFER"
-  | "REJECTED"
-  | "WITHDRAWN";
 
 export interface ExtractedKeywords {
   hard_skills?: string[];

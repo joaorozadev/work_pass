@@ -155,3 +155,10 @@ async def test_import_rejects_invalid_and_corrupted_files(api_client: AsyncClien
         },
     )
     assert corrupt_docx.status_code == 422
+
+    oversized = b"%PDF-" + (b"0" * (5 * 1024 * 1024 + 128))
+    too_large_res = await api_client.post(
+        "/api/v1/master-profiles/import",
+        files={"file": ("grande.pdf", oversized, "application/pdf")},
+    )
+    assert too_large_res.status_code == 413

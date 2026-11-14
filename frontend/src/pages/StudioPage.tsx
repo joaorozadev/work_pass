@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
-  CheckCircle2,
   Download,
   Eye,
   FileText,
@@ -10,10 +8,12 @@ import {
   Save,
   Sparkles,
 } from "lucide-react";
+import { FeedbackBanner, type FeedbackMessage } from "../components/common/FeedbackBanner";
 import { MessagesTabPanel } from "../components/studio/MessagesTabPanel";
 import { ResumeAtsPreview } from "../components/studio/ResumeAtsPreview";
 import { TailorContextPanel } from "../components/studio/TailorContextPanel";
 import { TailoredResumeEditor } from "../components/studio/TailoredResumeEditor";
+import { isAbortError } from "../services/api";
 import { getApplicationDetail } from "../services/applications";
 import { getJobDetail, listJobs } from "../services/jobs";
 import { listMasterProfiles } from "../services/masterProfiles";
@@ -68,10 +68,11 @@ export function StudioPage({
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
+
+  const mountedRef = useRef(true);
+  const selectJobAbortRef = useRef<AbortController | null>(null);
+  const selectJobSeqRef = useRef(0);
 
   const hydrateDraftFromResume = useCallback((resume: TailoredResumeRead | null) => {
     setActiveResume(resume);
@@ -82,33 +83,34 @@ export function StudioPage({
   }, []);
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
+    const controller = new AbortController();
     setIsInitialLoading(true);
     Promise.all([
-      listMasterProfiles(),
-      listJobs({ limit: 100, include_hidden: false }),
-      getLlmProvidersStatus(),
-      listTailoredResumes({ limit: 20 }),
+      listMasterProfiles(controller.signal),
+      listJobs({ limit: 100, include_hidden: false }, controller.signal),
+      getLlmProvidersStatus(controller.signal),
+      listTailoredResumes({ limit: 20 }, controller.signal),
       !initialJobId && initialApplicationId
-        ? getApplicationDetail(initialApplicationId).catch(() => null)
+        ? getApplicationDetail(initialApplicationId, controller.signal).catch(() => null)
         : Promise.resolve(null),
     ])
       .then(async ([loadedProfiles, jobListResponse, statusData, existingResumes, appDetail]) => {
-        if (!active) {
+        if (!mountedRef.current || controller.signal.aborted) {
           return;
         }
         const targetInitialJobId = initialJobId ?? appDetail?.job_posting_id ?? null;
         let loadedJobs = jobListResponse.items;
         if (targetInitialJobId && !loadedJobs.some((item) => item.id === targetInitialJobId)) {
           try {
-            const targetJob = await getJobDetail(targetInitialJobId);
+            const targetJob = await getJobDetail(targetInitialJobId, null, controller.signal);
             loadedJobs = [targetJob, ...loadedJobs];
           } catch {
             // Mantem listagem disponivel caso a vaga especifica tenha sido removida
           }
         }
 
-        if (!active) {
+        if (!mountedRef.current || controller.signal.aborted) {
           return;
         }
         setProfiles(loadedProfiles);
@@ -124,11 +126,14 @@ export function StudioPage({
         if (appDetail && !targetInitialJobId) {
           setLinkedApplication(appDetail);
           setSelectedJobId("");
-          const appVersions = await listTailoredResumes({
-            application_id: appDetail.id,
-            limit: 20,
-          }).catch(() => []);
-          if (!active) {
+          const appVersions = await listTailoredResumes(
+            {
+              application_id: appDetail.id,
+              limit: 20,
+            },
+            controller.signal,
+          ).catch(() => []);
+          if (!mountedRef.current || controller.signal.aborted) {
             return;
           }
           setVersions(appVersions);
@@ -153,7 +158,7 @@ export function StudioPage({
         }
       })
       .catch((err: unknown) => {
-        if (active) {
+        if (mountedRef.current && !isAbortError(err)) {
           setFeedback({
             kind: "error",
             text:
@@ -164,13 +169,15 @@ export function StudioPage({
         }
       })
       .finally(() => {
-        if (active) {
+        if (mountedRef.current && !controller.signal.aborted) {
           setIsInitialLoading(false);
         }
       });
 
     return () => {
-      active = false;
+      mountedRef.current = false;
+      controller.abort();
+      selectJobAbortRef.current?.abort();
     };
   }, [initialJobId, initialApplicationId, hydrateDraftFromResume]);
 
@@ -180,6 +187,9 @@ export function StudioPage({
   );
 
   async function handleSelectJob(nextJobId: string) {
+    selectJobAbortRef.current?.abort();
+    const requestSeq = ++selectJobSeqRef.current;
+
     setLinkedApplication(null);
     setSelectedJobId(nextJobId);
     setFeedback(null);
@@ -189,11 +199,22 @@ export function StudioPage({
       return;
     }
 
+    const controller = new AbortController();
+    selectJobAbortRef.current = controller;
     try {
-      const jobVersions = await listTailoredResumes({ job_posting_id: nextJobId, limit: 20 });
+      const jobVersions = await listTailoredResumes(
+        { job_posting_id: nextJobId, limit: 20 },
+        controller.signal,
+      );
+      if (!mountedRef.current || requestSeq !== selectJobSeqRef.current) {
+        return;
+      }
       setVersions(jobVersions);
       hydrateDraftFromResume(jobVersions[0] ?? null);
     } catch (err: unknown) {
+      if (isAbortError(err) || !mountedRef.current || requestSeq !== selectJobSeqRef.current) {
+        return;
+      }
       setFeedback({
         kind: "error",
         text: err instanceof Error ? err.message : "Erro ao carregar versões da vaga.",
@@ -222,6 +243,9 @@ export function StudioPage({
         tone,
         additional_instructions: additionalInstructions.trim() || null,
       });
+      if (!mountedRef.current) {
+        return;
+      }
       setVersions((prev) => [created, ...prev]);
       hydrateDraftFromResume(created);
       setActiveTab("editor");
@@ -230,21 +254,33 @@ export function StudioPage({
         text: `Currículo adaptado via ${created.llm_provider_used}. Score ATS: ${created.ats_score_before}% → ${created.ats_score_after}%.`,
       });
       getLlmProvidersStatus()
-        .then(setProvidersStatus)
+        .then((status) => {
+          if (mountedRef.current) {
+            setProvidersStatus(status);
+          }
+        })
         .catch(() => undefined);
     } catch (err: unknown) {
-      setFeedback({
-        kind: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Não foi possível adaptar o currículo com os provedores disponíveis.",
-      });
-      getLlmProvidersStatus()
-        .then(setProvidersStatus)
-        .catch(() => undefined);
+      if (mountedRef.current) {
+        setFeedback({
+          kind: "error",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Não foi possível adaptar o currículo com os provedores disponíveis.",
+        });
+        getLlmProvidersStatus()
+          .then((status) => {
+            if (mountedRef.current) {
+              setProvidersStatus(status);
+            }
+          })
+          .catch(() => undefined);
+      }
     } finally {
-      setIsGenerating(false);
+      if (mountedRef.current) {
+        setIsGenerating(false);
+      }
     }
   }
 
@@ -261,6 +297,9 @@ export function StudioPage({
         why_company_answer: draftWhyCompany.trim() || null,
         regenerate_files: true,
       });
+      if (!mountedRef.current) {
+        return;
+      }
       setVersions((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       hydrateDraftFromResume(updated);
       setFeedback({
@@ -268,12 +307,16 @@ export function StudioPage({
         text: `Edições salvas! Score ATS atualizado para ${updated.ats_score_after}% e arquivos PDF/DOCX regenerados.`,
       });
     } catch (err: unknown) {
-      setFeedback({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar alterações do currículo.",
-      });
+      if (mountedRef.current) {
+        setFeedback({
+          kind: "error",
+          text: err instanceof Error ? err.message : "Erro ao salvar alterações do currículo.",
+        });
+      }
     } finally {
-      setIsSaving(false);
+      if (mountedRef.current) {
+        setIsSaving(false);
+      }
     }
   }
 
@@ -288,22 +331,7 @@ export function StudioPage({
 
   return (
     <div className="space-y-4">
-      {feedback && (
-        <div
-          className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs ${
-            feedback.kind === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
-          }`}
-        >
-          {feedback.kind === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      <FeedbackBanner feedback={feedback} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="lg:col-span-5">
@@ -341,9 +369,11 @@ export function StudioPage({
         <div className="lg:col-span-7">
           <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Visualização do currículo adaptado">
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === "editor"}
                   onClick={() => setActiveTab("editor")}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     activeTab === "editor"
@@ -356,6 +386,8 @@ export function StudioPage({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === "preview"}
                   onClick={() => setActiveTab("preview")}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     activeTab === "preview"
@@ -368,6 +400,8 @@ export function StudioPage({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === "messages"}
                   onClick={() => setActiveTab("messages")}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                     activeTab === "messages"

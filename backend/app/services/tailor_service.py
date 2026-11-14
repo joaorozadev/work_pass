@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException, status
@@ -186,11 +187,49 @@ def _build_prompts(
     return system_prompt, user_prompt
 
 
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _sanitize_supporting_text(
+    raw_text: Any,
+    *,
+    field_label: str,
+    factual_canonical: set[str],
+    factual_metrics: set[str],
+    warnings: list[str],
+) -> str | None:
+    """Remove sentencas com skills ou metricas nao comprovadas em textos de apoio."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return None
+    safe_sentences: list[str] = []
+    for sentence in _SENTENCE_SPLIT_RE.split(text):
+        sent = sentence.strip()
+        if not sent:
+            continue
+        bad_skills = _text_contains_unverified_skills(sent, factual_canonical)
+        bad_metrics = _text_contains_unverified_metrics(sent, factual_metrics)
+        if bad_skills:
+            warnings.append(
+                f"Removida mencao nao comprovada em {field_label}: {', '.join(bad_skills)}."
+            )
+            continue
+        if bad_metrics:
+            warnings.append(
+                f"Removida metrica ausente do Perfil Mestre em {field_label}: "
+                f"{', '.join(bad_metrics)}."
+            )
+            continue
+        safe_sentences.append(sent)
+    return " ".join(safe_sentences).strip() or None
+
+
 def _enforce_factual_grounding(
     *,
     llm_payload: dict[str, Any],
     profile: MasterProfile,
     missing_skills: list[str],
+    target_language: Literal["pt-BR", "en"] = "pt-BR",
 ) -> TailoredContentSchema:
     """Valida e higieniza deterministicamente o JSON da LLM contra o MasterProfile."""
     warnings: list[str] = []
@@ -206,7 +245,7 @@ def _enforce_factual_grounding(
 
     raw_summary = str(llm_payload.get("summary") or profile.base_summary or "").strip()
     safe_sentences: list[str] = []
-    for sentence in re.split(r"(?<=[.!?])\s+", raw_summary):
+    for sentence in _SENTENCE_SPLIT_RE.split(raw_summary):
         sent = sentence.strip()
         if not sent:
             continue
@@ -240,7 +279,11 @@ def _enforce_factual_grounding(
                 continue
             src_idx = item.get("source_index")
             matched_idx: int | None = None
-            if isinstance(src_idx, int) and 0 <= src_idx < len(canonical_exps):
+            if (
+                isinstance(src_idx, int)
+                and not isinstance(src_idx, bool)
+                and 0 <= src_idx < len(canonical_exps)
+            ):
                 matched_idx = src_idx
             else:
                 comp_norm = strip_accents_lower(str(item.get("company") or ""))
@@ -353,6 +396,7 @@ def _enforce_factual_grounding(
         highlighted_skills=highlighted_skills,
         missing_skills_acknowledged=list(missing_skills),
         anti_hallucination_warnings=list(dict.fromkeys(warnings)),
+        target_language=target_language,
     )
 
 
@@ -484,16 +528,20 @@ async def _to_tailored_read(
     session: AsyncSession,
     entity: TailoredResume,
     *,
-    target_language: str = "pt-BR",
+    application: Application | None = None,
+    job: JobPosting | None = None,
+    profile: MasterProfile | None = None,
+    matched_after: list[str] | None = None,
+    missing_after: list[str] | None = None,
+    html_preview: str | None = None,
 ) -> TailoredResumeRead:
     content = TailoredContentSchema.model_validate(entity.tailored_content)
-    application = await session.get(Application, entity.application_id)
-    job = await session.get(JobPosting, entity.job_posting_id) if entity.job_posting_id else None
-    profile = (
-        await session.get(MasterProfile, entity.master_profile_id)
-        if entity.master_profile_id
-        else None
-    )
+    if application is None:
+        application = await session.get(Application, entity.application_id)
+    if job is None and entity.job_posting_id:
+        job = await session.get(JobPosting, entity.job_posting_id)
+    if profile is None and entity.master_profile_id:
+        profile = await session.get(MasterProfile, entity.master_profile_id)
 
     company_name = (
         job.company_name
@@ -508,13 +556,15 @@ async def _to_tailored_read(
     job_desc = job.description_raw if job is not None else (application.notes or role_title)
     keywords = dict(job.extracted_keywords or {}) if job is not None else None
 
-    _, matched_after, missing_after = evaluate_tailored_content_ats(
-        content=content,
-        job_title=role_title,
-        job_description=job_desc,
-        preextracted_keywords=keywords,
-    )
-    html_preview = render_tailored_resume_html(content, target_language=target_language)
+    if matched_after is None or missing_after is None:
+        _, matched_after, missing_after = evaluate_tailored_content_ats(
+            content=content,
+            job_title=role_title,
+            job_description=job_desc,
+            preextracted_keywords=keywords,
+        )
+    if html_preview is None:
+        html_preview = render_tailored_resume_html(content, target_language=content.target_language)
 
     return TailoredResumeRead(
         id=entity.id,
@@ -599,19 +649,41 @@ async def generate_tailored_resume(
         llm_payload=llm_res.payload,
         profile=profile,
         missing_skills=missing_before,
+        target_language=payload.target_language,
     )
-    score_after, _, _ = evaluate_tailored_content_ats(
+
+    factual_canonical = collect_profile_skills(profile)
+    factual_metrics = _extract_profile_metric_tokens(profile)
+    supporting_warnings = list(tailored_content.anti_hallucination_warnings)
+    recruiter_pitch = _sanitize_supporting_text(
+        llm_res.payload.get("recruiter_pitch"),
+        field_label="recruiter_pitch",
+        factual_canonical=factual_canonical,
+        factual_metrics=factual_metrics,
+        warnings=supporting_warnings,
+    )
+    why_company = _sanitize_supporting_text(
+        llm_res.payload.get("why_company_answer"),
+        field_label="why_company_answer",
+        factual_canonical=factual_canonical,
+        factual_metrics=factual_metrics,
+        warnings=supporting_warnings,
+    )
+    if len(supporting_warnings) != len(tailored_content.anti_hallucination_warnings):
+        tailored_content = tailored_content.model_copy(
+            update={"anti_hallucination_warnings": list(dict.fromkeys(supporting_warnings))}
+        )
+
+    score_after, matched_after, missing_after = evaluate_tailored_content_ats(
         content=tailored_content,
         job_title=job_title,
         job_description=job_description,
         preextracted_keywords=keywords,
     )
 
-    recruiter_pitch = str(llm_res.payload.get("recruiter_pitch") or "").strip() or None
-    why_company = str(llm_res.payload.get("why_company_answer") or "").strip() or None
-
     resume_id = uuid.uuid4()
-    pdf_path, docx_path, _ = export_tailored_resume_files(
+    pdf_path, docx_path, html_preview = await asyncio.to_thread(
+        export_tailored_resume_files,
         resume_id=resume_id,
         company_name=company_name,
         content=tailored_content,
@@ -637,7 +709,16 @@ async def generate_tailored_resume(
     await session.commit()
     await session.refresh(entity)
 
-    return await _to_tailored_read(session, entity, target_language=payload.target_language)
+    return await _to_tailored_read(
+        session,
+        entity,
+        application=application,
+        job=job,
+        profile=profile,
+        matched_after=matched_after,
+        missing_after=missing_after,
+        html_preview=html_preview,
+    )
 
 
 async def list_tailored_resumes(
@@ -655,7 +736,58 @@ async def list_tailored_resumes(
         stmt = stmt.where(TailoredResume.application_id == application_id)
 
     rows = list((await session.execute(stmt)).scalars().all())
-    return [await _to_tailored_read(session, row) for row in rows]
+    if not rows:
+        return []
+
+    app_ids = {row.application_id for row in rows}
+    job_ids = {row.job_posting_id for row in rows if row.job_posting_id is not None}
+    profile_ids = {row.master_profile_id for row in rows if row.master_profile_id is not None}
+
+    apps_by_id = {
+        app.id: app
+        for app in (
+            await session.execute(select(Application).where(Application.id.in_(app_ids)))
+        )
+        .scalars()
+        .all()
+    }
+    jobs_by_id = (
+        {
+            job.id: job
+            for job in (
+                await session.execute(select(JobPosting).where(JobPosting.id.in_(job_ids)))
+            )
+            .scalars()
+            .all()
+        }
+        if job_ids
+        else {}
+    )
+    profiles_by_id = (
+        {
+            prof.id: prof
+            for prof in (
+                await session.execute(
+                    select(MasterProfile).where(MasterProfile.id.in_(profile_ids))
+                )
+            )
+            .scalars()
+            .all()
+        }
+        if profile_ids
+        else {}
+    )
+
+    return [
+        await _to_tailored_read(
+            session,
+            row,
+            application=apps_by_id.get(row.application_id),
+            job=jobs_by_id.get(row.job_posting_id) if row.job_posting_id else None,
+            profile=profiles_by_id.get(row.master_profile_id) if row.master_profile_id else None,
+        )
+        for row in rows
+    ]
 
 
 async def get_tailored_resume_entity_or_404(
@@ -689,8 +821,15 @@ async def update_tailored_resume(
     """Permite edicao manual no Estudio, recalcula Score ATS e regenera PDF/DOCX."""
     entity = await get_tailored_resume_entity_or_404(session, resume_id)
 
+    prev_lang = (entity.tailored_content or {}).get("target_language", "pt-BR")
     if payload.tailored_content is not None:
-        entity.tailored_content = payload.tailored_content.model_dump()
+        updated_data = payload.tailored_content.model_dump()
+        if (
+            "target_language" not in payload.tailored_content.model_fields_set
+            and prev_lang in {"pt-BR", "en"}
+        ):
+            updated_data["target_language"] = prev_lang
+        entity.tailored_content = updated_data
     if payload.recruiter_pitch is not None:
         entity.recruiter_pitch = payload.recruiter_pitch
     if payload.why_company_answer is not None:
@@ -698,6 +837,11 @@ async def update_tailored_resume(
 
     application = await session.get(Application, entity.application_id)
     job = await session.get(JobPosting, entity.job_posting_id) if entity.job_posting_id else None
+    profile = (
+        await session.get(MasterProfile, entity.master_profile_id)
+        if entity.master_profile_id
+        else None
+    )
     company_name = (
         job.company_name
         if job is not None
@@ -712,7 +856,7 @@ async def update_tailored_resume(
     keywords = dict(job.extracted_keywords or {}) if job is not None else None
 
     content = TailoredContentSchema.model_validate(entity.tailored_content)
-    score_after, _, _ = evaluate_tailored_content_ats(
+    score_after, matched_after, missing_after = evaluate_tailored_content_ats(
         content=content,
         job_title=role_title,
         job_description=job_desc,
@@ -720,15 +864,27 @@ async def update_tailored_resume(
     )
     entity.ats_score_after = score_after
 
+    html_preview: str | None = None
     if payload.regenerate_files or payload.tailored_content is not None:
-        pdf_path, docx_path, _ = export_tailored_resume_files(
+        pdf_path, docx_path, html_preview = await asyncio.to_thread(
+            export_tailored_resume_files,
             resume_id=entity.id,
             company_name=company_name,
             content=content,
+            target_language=content.target_language,
         )
         entity.pdf_path = pdf_path
         entity.docx_path = docx_path
 
     await session.commit()
     await session.refresh(entity)
-    return await _to_tailored_read(session, entity)
+    return await _to_tailored_read(
+        session,
+        entity,
+        application=application,
+        job=job,
+        profile=profile,
+        matched_after=matched_after,
+        missing_after=missing_after,
+        html_preview=html_preview,
+    )

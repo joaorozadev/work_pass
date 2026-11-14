@@ -40,6 +40,13 @@ export async function parseErrorMessage(response: Response): Promise<string> {
   return `Erro na requisição (HTTP ${response.status}).`;
 }
 
+export function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 export async function requestJson<T>(
   input: RequestInfo,
   init?: RequestInit,
@@ -49,6 +56,16 @@ export async function requestJson<T>(
     throw new Error(await parseErrorMessage(response));
   }
   return (await response.json()) as T;
+}
+
+export async function requestVoid(
+  input: RequestInfo,
+  init?: RequestInit,
+): Promise<void> {
+  const response = await fetch(input, init);
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response));
+  }
 }
 
 export async function fetchApiHealth(): Promise<HealthResponse> {

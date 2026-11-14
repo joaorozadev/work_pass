@@ -1,7 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertCircle,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -10,11 +8,13 @@ import {
   Radar,
   Search,
 } from "lucide-react";
+import { FeedbackBanner, type FeedbackMessage } from "../components/common/FeedbackBanner";
 import { CollectJobsModal } from "../components/radar/CollectJobsModal";
 import { JobCard } from "../components/radar/JobCard";
 import { JobDetailDrawer } from "../components/radar/JobDetailDrawer";
 import { ManualCaptureModal } from "../components/radar/ManualCaptureModal";
 import { RadarFilterBar } from "../components/radar/RadarFilterBar";
+import { isAbortError } from "../services/api";
 import {
   getCollectorStatus,
   getJobDetail,
@@ -60,22 +60,31 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
   const [collectorStatus, setCollectorStatus] =
     useState<CollectorStatusResponse | null>(null);
 
+  const [isProfilesReady, setIsProfilesReady] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isRescoring, setIsRescoring] = useState(false);
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [activeDetailJob, setActiveDetailJob] = useState<JobPostingRead | null>(null);
   const [isCollectOpen, setIsCollectOpen] = useState(false);
   const [isCaptureOpen, setIsCaptureOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
+
+  const isMountedRef = useRef(true);
+  const jobsAbortRef = useRef<AbortController | null>(null);
+  const jobsRequestSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const detailRequestSeqRef = useRef(0);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([listMasterProfiles(), getCollectorStatus()])
+    isMountedRef.current = true;
+    const controller = new AbortController();
+
+    Promise.all([
+      listMasterProfiles(controller.signal),
+      getCollectorStatus(controller.signal),
+    ])
       .then(([loadedProfiles, statusData]) => {
-        if (!active) {
+        if (!isMountedRef.current || controller.signal.aborted) {
           return;
         }
         setProfiles(loadedProfiles);
@@ -87,7 +96,7 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
         }
       })
       .catch((err: unknown) => {
-        if (active) {
+        if (isMountedRef.current && !isAbortError(err)) {
           setFeedback({
             kind: "error",
             text:
@@ -96,44 +105,74 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
                 : "Erro ao carregar perfis e status do coletor.",
           });
         }
+      })
+      .finally(() => {
+        if (isMountedRef.current && !controller.signal.aborted) {
+          setIsProfilesReady(true);
+        }
       });
+
     return () => {
-      active = false;
+      isMountedRef.current = false;
+      controller.abort();
+      jobsAbortRef.current?.abort();
+      detailAbortRef.current?.abort();
     };
   }, []);
 
   const loadJobs = useCallback(async () => {
+    jobsAbortRef.current?.abort();
+    const controller = new AbortController();
+    jobsAbortRef.current = controller;
+    const requestSeq = ++jobsRequestSeqRef.current;
+
     setIsLoading(true);
     try {
-      const response = await listJobs({
-        ...filters,
-        profile_id: selectedProfileId,
-        limit: PAGE_LIMIT,
-      });
+      const response = await listJobs(
+        {
+          ...filters,
+          profile_id: selectedProfileId,
+          limit: PAGE_LIMIT,
+        },
+        controller.signal,
+      );
+      if (!isMountedRef.current || requestSeq !== jobsRequestSeqRef.current) {
+        return;
+      }
       setJobs(response.items);
       setTotalJobs(response.total);
       setEvaluatedProfileName(response.evaluated_profile_name);
     } catch (err: unknown) {
+      if (isAbortError(err) || !isMountedRef.current || requestSeq !== jobsRequestSeqRef.current) {
+        return;
+      }
       setFeedback({
         kind: "error",
         text: err instanceof Error ? err.message : "Falha ao listar vagas do Radar.",
       });
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && requestSeq === jobsRequestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [filters, selectedProfileId]);
 
   useEffect(() => {
+    if (!isProfilesReady) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       void loadJobs();
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [loadJobs]);
+  }, [isProfilesReady, loadJobs]);
 
   async function refreshCollectorStatus() {
     try {
       const statusData = await getCollectorStatus();
-      setCollectorStatus(statusData);
+      if (isMountedRef.current) {
+        setCollectorStatus(statusData);
+      }
     } catch {
       // Status nao bloqueia o uso da listagem
     }
@@ -144,44 +183,74 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
     setFeedback(null);
     try {
       const res = await rescoreJobs(selectedProfileId);
+      if (!isMountedRef.current) {
+        return;
+      }
       setFeedback({
         kind: "success",
         text: `Scores ATS persistidos recalculados (${res.updated_count} vagas) usando o perfil ${res.profile_name ?? "Selecionado"}.`,
       });
       await loadJobs();
     } catch (err: unknown) {
-      setFeedback({
-        kind: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Erro ao recalcular scores das vagas.",
-      });
+      if (isMountedRef.current) {
+        setFeedback({
+          kind: "error",
+          text:
+            err instanceof Error
+              ? err.message
+              : "Erro ao recalcular scores das vagas.",
+        });
+      }
     } finally {
-      setIsRescoring(false);
+      if (isMountedRef.current) {
+        setIsRescoring(false);
+      }
     }
   }
 
-  async function handleOpenDetail(job: JobPostingRead) {
-    setActiveDetailJob(job);
-    try {
-      const fresh = await getJobDetail(job.id, selectedProfileId);
-      setActiveDetailJob(fresh);
-    } catch {
-      // Mantem resumo ja carregado caso falhe
-    }
-  }
+  const handleOpenDetail = useCallback(
+    async (job: JobPostingRead) => {
+      detailAbortRef.current?.abort();
+      const controller = new AbortController();
+      detailAbortRef.current = controller;
+      const requestSeq = ++detailRequestSeqRef.current;
 
-  async function handleSaveToKanban(jobId: string) {
+      setActiveDetailJob(job);
+      try {
+        const fresh = await getJobDetail(job.id, selectedProfileId, controller.signal);
+        if (!isMountedRef.current || requestSeq !== detailRequestSeqRef.current) {
+          return;
+        }
+        setActiveDetailJob(fresh);
+      } catch (err: unknown) {
+        if (isAbortError(err)) {
+          return;
+        }
+        // Mantem resumo ja carregado caso falhe
+      }
+    },
+    [selectedProfileId],
+  );
+
+  const handleCloseDetail = useCallback(() => {
+    detailAbortRef.current?.abort();
+    detailRequestSeqRef.current += 1;
+    setActiveDetailJob(null);
+  }, []);
+
+  const handleSaveToKanban = useCallback(async (jobId: string) => {
     setBusyJobId(jobId);
     setFeedback(null);
     try {
       const result = await saveJobToApplication(jobId);
+      if (!isMountedRef.current) {
+        return;
+      }
       setFeedback({
         kind: "success",
         text: result.already_existed
-          ? "Esta vaga já estava vinculada à coluna Salva do Kanban."
-          : "Vaga adicionada à coluna Salva do Painel Kanban.",
+          ? "Esta vaga já estava vinculada à coluna Salvas do Kanban."
+          : "Vaga adicionada à coluna Salvas do Painel Kanban.",
       });
       setJobs((prev) =>
         prev.map((item) =>
@@ -204,33 +273,46 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
           : prev,
       );
     } catch (err: unknown) {
-      setFeedback({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao salvar vaga no Kanban.",
-      });
+      if (isMountedRef.current) {
+        setFeedback({
+          kind: "error",
+          text: err instanceof Error ? err.message : "Erro ao salvar vaga no Kanban.",
+        });
+      }
     } finally {
-      setBusyJobId(null);
+      if (isMountedRef.current) {
+        setBusyJobId(null);
+      }
     }
-  }
+  }, []);
 
-  async function handleToggleHidden(job: JobPostingRead) {
-    setBusyJobId(job.id);
-    setFeedback(null);
-    try {
-      await updateJobVisibility(job.id, !job.is_hidden);
-      await loadJobs();
-    } catch (err: unknown) {
-      setFeedback({
-        kind: "error",
-        text:
-          err instanceof Error
-            ? err.message
-            : "Erro ao atualizar visibilidade da vaga.",
-      });
-    } finally {
-      setBusyJobId(null);
-    }
-  }
+  const handleToggleHidden = useCallback(
+    async (job: JobPostingRead) => {
+      setBusyJobId(job.id);
+      setFeedback(null);
+      try {
+        await updateJobVisibility(job.id, !job.is_hidden);
+        if (isMountedRef.current) {
+          await loadJobs();
+        }
+      } catch (err: unknown) {
+        if (isMountedRef.current) {
+          setFeedback({
+            kind: "error",
+            text:
+              err instanceof Error
+                ? err.message
+                : "Erro ao atualizar visibilidade da vaga.",
+          });
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setBusyJobId(null);
+        }
+      }
+    },
+    [loadJobs],
+  );
 
   function handleCollectCompleted(report: JobCollectReport) {
     setFeedback({
@@ -304,22 +386,7 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
         </div>
       </div>
 
-      {feedback && (
-        <div
-          className={`flex items-start gap-2 rounded-xl border p-3.5 text-xs ${
-            feedback.kind === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
-          }`}
-        >
-          {feedback.kind === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      <FeedbackBanner feedback={feedback} />
 
       <RadarFilterBar
         filters={filters}
@@ -426,12 +493,12 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
       <JobDetailDrawer
         job={activeDetailJob}
         isBusyAction={Boolean(activeDetailJob && busyJobId === activeDetailJob.id)}
-        onClose={() => setActiveDetailJob(null)}
+        onClose={handleCloseDetail}
         onSaveToKanban={handleSaveToKanban}
         onOpenStudio={
           onOpenStudio
             ? (jobId) => {
-                setActiveDetailJob(null);
+                handleCloseDetail();
                 onOpenStudio(jobId);
               }
             : undefined

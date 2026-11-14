@@ -164,3 +164,61 @@ async def test_duplicate_name_invalid_email_and_not_found(api_client: AsyncClien
 
     missing_res = await api_client.get(f"/api/v1/master-profiles/{uuid.uuid4()}")
     assert missing_res.status_code == 404
+
+
+async def test_unset_default_with_multiple_profiles_and_patch_null_validation(
+    api_client: AsyncClient,
+) -> None:
+    """Garante promocao segura ao desmarcar is_default=False e rejeicao 422 para null."""
+    p1_res = await api_client.post(
+        "/api/v1/master-profiles",
+        json=_build_profile_payload("Perfil A", is_default=True),
+    )
+    assert p1_res.status_code == 201
+    p1 = p1_res.json()
+
+    p2_res = await api_client.post(
+        "/api/v1/master-profiles",
+        json=_build_profile_payload("Perfil B", is_default=False),
+    )
+    assert p2_res.status_code == 201
+    p2 = p2_res.json()
+
+    # PATCH no perfil padrao para is_default=False deve promover o outro perfil sem UniqueViolation
+    unset_patch = await api_client.patch(
+        f"/api/v1/master-profiles/{p1['id']}",
+        json={"is_default": False, "target_role": ""},
+    )
+    assert unset_patch.status_code == 200
+    assert unset_patch.json()["is_default"] is False
+    assert unset_patch.json()["target_role"] is None
+
+    p2_after = await api_client.get(f"/api/v1/master-profiles/{p2['id']}")
+    assert p2_after.status_code == 200
+    assert p2_after.json()["is_default"] is True
+
+    # PUT no novo padrao desmarcando is_default=False deve devolver o padrao para p1 sem erro 500
+    put_payload = _build_profile_payload("Perfil B", is_default=False)
+    unset_put = await api_client.put(
+        f"/api/v1/master-profiles/{p2['id']}",
+        json=put_payload,
+    )
+    assert unset_put.status_code == 200
+    assert unset_put.json()["is_default"] is False
+
+    p1_after = await api_client.get(f"/api/v1/master-profiles/{p1['id']}")
+    assert p1_after.json()["is_default"] is True
+
+    # PATCH enviando null explicito em colunas NOT NULL deve retornar 422 (nunca HTTP 500)
+    for null_payload in (
+        {"profile_name": None},
+        {"is_default": None},
+        {"full_name": None},
+        {"skills": None},
+        {"experiences": None},
+    ):
+        err_res = await api_client.patch(
+            f"/api/v1/master-profiles/{p1['id']}",
+            json=null_payload,
+        )
+        assert err_res.status_code == 422

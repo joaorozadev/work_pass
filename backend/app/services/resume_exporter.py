@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import html
 import io
+import os
 import re
+import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -548,7 +550,7 @@ def build_tailored_resume_pdf_bytes(
             pdf.write(5, _safe(f"{label}: "))
             pdf.set_font(font_family, "", 9.5)
             pdf.set_text_color(30, 41, 59)
-            pdf.multi_cell(content_width, 5, _safe(value), new_x="LMARGIN", new_y="NEXT")
+            pdf.multi_cell(0, 5, _safe(value), new_x="LMARGIN", new_y="NEXT")
 
     if view.experiences:
         _section(view.labels["experience"])
@@ -625,6 +627,28 @@ def _safe_filename_slug(raw: str) -> str:
     return slug[:40] or "vaga"
 
 
+def _write_bytes_atomic(target_path: Path, data: bytes) -> None:
+    """Grava arquivo binario atomicamente via arquivo temporario no mesmo diretorio."""
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target_path.parent,
+            prefix=f".{target_path.stem}-",
+            suffix=f"{target_path.suffix}.tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def export_tailored_resume_files(
     *,
     resume_id: uuid.UUID,
@@ -649,8 +673,8 @@ def export_tailored_resume_files(
     pdf_bytes = build_tailored_resume_pdf_bytes(content, target_language=target_language)
     docx_bytes = build_tailored_resume_docx_bytes(content, target_language=target_language)
 
-    pdf_file.write_bytes(pdf_bytes)
-    docx_file.write_bytes(docx_bytes)
+    _write_bytes_atomic(pdf_file, pdf_bytes)
+    _write_bytes_atomic(docx_file, docx_bytes)
 
     html_preview = render_tailored_resume_html(content, target_language=target_language)
     return str(pdf_file), str(docx_file), html_preview

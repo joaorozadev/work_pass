@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import ipaddress
 import json
 import re
+import socket
 from typing import Any
 from urllib.parse import urlparse
 
@@ -288,6 +291,80 @@ async def _try_extract_inhire_from_url(
     )
 
 
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+async def _validate_public_http_url(url: str, *, resolve_dns: bool) -> None:
+    """Bloqueia esquemas inseguros e enderecos locais/privados (protecao anti-SSRF)."""
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").strip().lower()
+    if scheme not in {"http", "https"} or not host:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="URL invalida. Informe um link publico com http:// ou https://.",
+        )
+
+    if host in {"localhost", "ip6-localhost", "metadata.google.internal"} or host.endswith(
+        (".local", ".internal", ".localhost")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="URL bloqueada por seguranca: enderecos locais ou internos nao sao permitidos.",
+        )
+
+    try:
+        ip_literal = ipaddress.ip_address(host)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if _is_forbidden_ip(ip_literal):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="URL bloqueada por seguranca: IPs privados ou loopback nao sao permitidos.",
+            )
+        return
+
+    if not resolve_dns:
+        return
+
+    try:
+        addr_info = await asyncio.to_thread(
+            socket.getaddrinfo,
+            host,
+            None,
+            type=socket.SOCK_STREAM,
+        )
+    except socket.gaierror:
+        return
+
+    for entry in addr_info:
+        sockaddr = entry[4]
+        if not sockaddr:
+            continue
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        if _is_forbidden_ip(resolved_ip):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "URL bloqueada por seguranca: o destino aponta para rede privada ou local."
+                ),
+            )
+
+
 async def capture_manual_job(
     payload: JobManualCaptureRequest,
     *,
@@ -299,7 +376,14 @@ async def capture_manual_job(
     captured: CollectedJob | None = None
 
     if url_clean:
+        resolve_dns = transport is None
+        await _validate_public_http_url(url_clean, resolve_dns=resolve_dns)
+
+        async def _ssrf_request_hook(request: httpx.Request) -> None:
+            await _validate_public_http_url(str(request.url), resolve_dns=resolve_dns)
+
         async with build_httpx_client(transport=transport) as client:
+            client.event_hooks["request"].append(_ssrf_request_hook)
             try:
                 inhire_job = await _try_extract_inhire_from_url(client, url_clean)
                 if inhire_job is not None:
@@ -307,7 +391,11 @@ async def capture_manual_job(
                 else:
                     resp = await client.get(url_clean)
                     resp.raise_for_status()
-                    captured = _extract_from_html_document(resp.text, url_clean)
+                    captured = await asyncio.to_thread(
+                        _extract_from_html_document,
+                        resp.text,
+                        url_clean,
+                    )
             except (httpx.HTTPError, ValueError) as exc:
                 if not raw_text_clean:
                     raise HTTPException(

@@ -79,12 +79,13 @@ export function RadarFilterBar({
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
         <div className="lg:col-span-2">
-          <label className="mb-1 block text-xs font-medium text-slate-600">
+          <label htmlFor="radar-search-input" className="mb-1 block text-xs font-medium text-slate-600">
             Busca por título, empresa ou tecnologia
           </label>
           <div className="relative">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
+              id="radar-search-input"
               type="text"
               value={filters.search ?? ""}
               onChange={(e) =>
@@ -97,8 +98,9 @@ export function RadarFilterBar({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-600">Portal</label>
+          <label htmlFor="radar-source-select" className="mb-1 block text-xs font-medium text-slate-600">Portal</label>
           <select
+            id="radar-source-select"
             value={filters.source ?? ""}
             onChange={(e) =>
               onFiltersChange({
@@ -120,10 +122,11 @@ export function RadarFilterBar({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-600">
+          <label htmlFor="radar-work-model-select" className="mb-1 block text-xs font-medium text-slate-600">
             Modalidade
           </label>
           <select
+            id="radar-work-model-select"
             value={filters.work_model ?? ""}
             onChange={(e) =>
               onFiltersChange({
@@ -143,10 +146,11 @@ export function RadarFilterBar({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-600">
+          <label htmlFor="radar-seniority-select" className="mb-1 block text-xs font-medium text-slate-600">
             Senioridade
           </label>
           <select
+            id="radar-seniority-select"
             value={filters.seniority ?? ""}
             onChange={(e) =>
               onFiltersChange({

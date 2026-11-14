@@ -6,13 +6,17 @@ import type {
 } from "../types/emailTracking";
 import { API_V1_BASE_URL, requestJson } from "./api";
 
-export async function getImapStatus(): Promise<ImapSyncStatusResponse> {
-  return requestJson<ImapSyncStatusResponse>(`${API_V1_BASE_URL}/emails/status`);
+export async function getImapStatus(signal?: AbortSignal): Promise<ImapSyncStatusResponse> {
+  return requestJson<ImapSyncStatusResponse>(`${API_V1_BASE_URL}/emails/status`, { signal });
 }
 
-export async function listEmailEvents(limit = 30): Promise<EmailEventListItem[]> {
+export async function listEmailEvents(
+  limit = 30,
+  signal?: AbortSignal,
+): Promise<EmailEventListItem[]> {
   return requestJson<EmailEventListItem[]>(
     `${API_V1_BASE_URL}/emails/events?limit=${limit}`,
+    { signal },
   );
 }
 

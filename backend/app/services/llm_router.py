@@ -71,15 +71,22 @@ def reset_llm_telemetry() -> None:
         llm_runtime_state.telemetry[key] = _ProviderTelemetry()
 
 
+_JSON_DECODER = json.JSONDecoder()
+_LEADING_FENCE_RE = re.compile(r"^```(?:json)?\s*", flags=re.IGNORECASE)
+_TRAILING_FENCE_RE = re.compile(r"\s*```$")
+
+
 def _extract_json_dict(raw_text: str) -> dict[str, Any]:
-    """Extrai objeto JSON valido mesmo se envolvido em blocos markdown ```json."""
+    """Extrai objeto JSON valido mesmo se envolvido em blocos markdown ```json ou texto."""
     cleaned = raw_text.strip()
     if not cleaned:
         raise ValueError("Resposta vazia do modelo.")
 
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, flags=re.DOTALL)
-    if fence_match:
-        cleaned = fence_match.group(1).strip()
+    if cleaned.startswith("```"):
+        stripped = _LEADING_FENCE_RE.sub("", cleaned, count=1)
+        stripped = _TRAILING_FENCE_RE.sub("", stripped, count=1).strip()
+        if stripped:
+            cleaned = stripped
 
     try:
         parsed = json.loads(cleaned)
@@ -88,12 +95,18 @@ def _extract_json_dict(raw_text: str) -> dict[str, Any]:
     except json.JSONDecodeError:
         pass
 
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end > start:
-        parsed = json.loads(cleaned[start : end + 1])
-        if isinstance(parsed, dict):
-            return parsed
+    pos = 0
+    while True:
+        start = cleaned.find("{", pos)
+        if start == -1:
+            break
+        try:
+            obj, _end = _JSON_DECODER.raw_decode(cleaned, start)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        pos = start + 1
 
     raise ValueError("O provedor nao retornou um objeto JSON valido.")
 
@@ -218,6 +231,7 @@ async def generate_structured_json(
     user_prompt: str,
     fallback_order: tuple[str, ...] = DEFAULT_FALLBACK_ORDER,
     transport: httpx.AsyncBaseTransport | None = None,
+    client: httpx.AsyncClient | None = None,
 ) -> LLMResult:
     """Executa inferencia JSON seguindo cadeia custo zero Gemini -> Groq -> Ollama."""
     attempts: list[dict[str, str]] = []
@@ -229,14 +243,14 @@ async def generate_structured_json(
         "ollama": _call_ollama,
     }
 
-    async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+    async def _run_with_client(active_client: httpx.AsyncClient) -> LLMResult:
         for provider in fallback_order:
             handler = handlers.get(provider)
             if handler is None:
                 continue
             try:
                 payload, provider_label = await handler(
-                    client,
+                    active_client,
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                 )
@@ -254,13 +268,21 @@ async def generate_structured_json(
                 attempts.append({"provider": provider, "status": "falha", "detail": reason})
                 logger.warning("Provedor LLM '%s' falhou, tentando fallback: %s", provider, reason)
 
-    summary = "; ".join(f"{item['provider']}: {item.get('detail', 'falha')}" for item in attempts)
-    raise LLMRouterError(
-        "Nenhum provedor de IA gratuito respondeu com sucesso. "
-        "Configure GEMINI_API_KEY ou GROQ_API_KEY no .env ou inicie o Ollama local. "
-        f"Detalhes: {summary}",
-        attempts=attempts,
-    )
+        summary = "; ".join(
+            f"{item['provider']}: {item.get('detail', 'falha')}" for item in attempts
+        )
+        raise LLMRouterError(
+            "Nenhum provedor de IA gratuito respondeu com sucesso. "
+            "Configure GEMINI_API_KEY ou GROQ_API_KEY no .env ou inicie o Ollama local. "
+            f"Detalhes: {summary}",
+            attempts=attempts,
+        )
+
+    if client is not None:
+        return await _run_with_client(client)
+
+    async with httpx.AsyncClient(timeout=timeout, transport=transport) as owned_client:
+        return await _run_with_client(owned_client)
 
 
 async def get_llm_providers_status(

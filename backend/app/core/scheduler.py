@@ -92,7 +92,7 @@ async def _scheduled_scrape_job() -> None:
     try:
         async with AsyncSessionLocal() as session:
             req = JobCollectRequest(
-                search_terms=list(settings.default_search_terms),
+                search_terms=list(settings.default_search_terms)[:6],
                 location=settings.default_search_country,
             )
             report = await run_collection_with_tracking(session, req)
@@ -195,7 +195,8 @@ def start_scheduler() -> None:
 def reschedule_background_jobs() -> None:
     """Atualiza intervalos ou liga/desliga jobs do APScheduler apos alterar Configuracoes."""
     if not settings.scheduler_enabled and not settings.imap_enabled:
-        shutdown_scheduler()
+        if scheduler.running:
+            _configure_scheduler_jobs()
         return
     if not scheduler.running:
         start_scheduler()
@@ -228,7 +229,7 @@ def get_collector_status() -> CollectorStatusResponse:
 
     return CollectorStatusResponse(
         scheduler_enabled=settings.scheduler_enabled,
-        interval_hours=settings.scrape_sync_interval_hours,
+        interval_hours=max(1, settings.scrape_sync_interval_hours),
         is_running=runtime_state.is_running,
         last_run_at=runtime_state.last_run_at,
         next_run_at=next_run,
@@ -255,7 +256,7 @@ def get_imap_sync_status() -> ImapSyncStatusResponse:
         imap_host=settings.imap_host,
         imap_port=settings.imap_port,
         imap_user_masked=_mask_email(settings.imap_user),
-        sync_interval_minutes=settings.imap_sync_interval_minutes,
+        sync_interval_minutes=max(5, settings.imap_sync_interval_minutes),
         is_running=imap_runtime_state.is_running,
         last_run_at=imap_runtime_state.last_run_at,
         next_run_at=next_run,

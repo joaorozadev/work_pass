@@ -60,8 +60,9 @@ export function EducationEditor({ education, onChange }: EducationEditorProps) {
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Instituição *</label>
+                <label htmlFor={`edu-institution-${idx}`} className="block text-xs font-medium text-slate-700">Instituição *</label>
                 <input
+                  id={`edu-institution-${idx}`}
                   type="text"
                   required
                   value={edu.institution}
@@ -71,8 +72,9 @@ export function EducationEditor({ education, onChange }: EducationEditorProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">Grau *</label>
+                <label htmlFor={`edu-degree-${idx}`} className="block text-xs font-medium text-slate-700">Grau *</label>
                 <input
+                  id={`edu-degree-${idx}`}
                   type="text"
                   required
                   value={edu.degree}
@@ -82,8 +84,9 @@ export function EducationEditor({ education, onChange }: EducationEditorProps) {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700">Curso / Área</label>
+                <label htmlFor={`edu-field-${idx}`} className="block text-xs font-medium text-slate-700">Curso / Área</label>
                 <input
+                  id={`edu-field-${idx}`}
                   type="text"
                   value={edu.field}
                   onChange={(e) => updateAt(idx, { field: e.target.value })}
@@ -93,8 +96,9 @@ export function EducationEditor({ education, onChange }: EducationEditorProps) {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Início</label>
+                  <label htmlFor={`edu-start-${idx}`} className="block text-xs font-medium text-slate-700">Início</label>
                   <input
+                    id={`edu-start-${idx}`}
                     type="text"
                     value={edu.start_date ?? ""}
                     onChange={(e) => updateAt(idx, { start_date: e.target.value || null })}
@@ -103,8 +107,9 @@ export function EducationEditor({ education, onChange }: EducationEditorProps) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Conclusão</label>
+                  <label htmlFor={`edu-end-${idx}`} className="block text-xs font-medium text-slate-700">Conclusão</label>
                   <input
+                    id={`edu-end-${idx}`}
                     type="text"
                     value={edu.end_date ?? ""}
                     onChange={(e) => updateAt(idx, { end_date: e.target.value || null })}

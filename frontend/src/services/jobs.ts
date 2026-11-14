@@ -24,7 +24,10 @@ export interface JobListFilters {
   offset?: number;
 }
 
-export function listJobs(filters: JobListFilters = {}): Promise<JobListResponse> {
+export function listJobs(
+  filters: JobListFilters = {},
+  signal?: AbortSignal,
+): Promise<JobListResponse> {
   const params = new URLSearchParams();
   if (filters.source) {
     params.set("source", filters.source);
@@ -57,15 +60,17 @@ export function listJobs(filters: JobListFilters = {}): Promise<JobListResponse>
   const query = params.toString();
   return requestJson<JobListResponse>(
     `${API_V1_BASE_URL}/jobs${query ? `?${query}` : ""}`,
+    { signal },
   );
 }
 
 export function getJobDetail(
   jobId: string,
   profileId?: string | null,
+  signal?: AbortSignal,
 ): Promise<JobPostingRead> {
   const query = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : "";
-  return requestJson<JobPostingRead>(`${API_V1_BASE_URL}/jobs/${jobId}${query}`);
+  return requestJson<JobPostingRead>(`${API_V1_BASE_URL}/jobs/${jobId}${query}`, { signal });
 }
 
 export function collectJobs(payload: JobCollectRequest): Promise<JobCollectReport> {
@@ -114,8 +119,9 @@ export function saveJobToApplication(
   );
 }
 
-export function getCollectorStatus(): Promise<CollectorStatusResponse> {
+export function getCollectorStatus(signal?: AbortSignal): Promise<CollectorStatusResponse> {
   return requestJson<CollectorStatusResponse>(
     `${API_V1_BASE_URL}/jobs/collector-status`,
+    { signal },
   );
 }

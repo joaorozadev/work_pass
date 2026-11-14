@@ -128,9 +128,12 @@ async def test_tailor_blocks_hallucinated_companies_skills_and_metrics(
         "highlighted_skills": ["Python", "FastAPI", "Kafka", "Kubernetes", "Docker"],
         "recruiter_pitch": (
             "Ola! Tenho solida experiencia em Python, FastAPI e PostgreSQL "
-            "para contribuir no Banco XPTO."
+            "para contribuir no Banco XPTO. Tambem dominei Kafka e Kubernetes com ganho de 99%."
         ),
-        "why_company_answer": "Admiro os desafios de escala em APIs financeiras do Banco XPTO.",
+        "why_company_answer": (
+            "Admiro os desafios de escala em APIs financeiras do Banco XPTO. "
+            "Posso aplicar Kubernetes em producao reduzindo custos em 99%."
+        ),
     }
 
     def handler(_request: httpx.Request) -> httpx.Response:
@@ -165,6 +168,12 @@ async def test_tailor_blocks_hallucinated_companies_skills_and_metrics(
     assert "Kubernetes" not in result.tailored_content.highlighted_skills
     assert "Kafka" not in result.tailored_content.summary
     assert "99%" not in result.tailored_content.summary
+    assert "Kafka" not in (result.recruiter_pitch or "")
+    assert "99%" not in (result.recruiter_pitch or "")
+    assert "Banco XPTO" in (result.recruiter_pitch or "")
+    assert "Kubernetes" not in (result.why_company_answer or "")
+    assert "99%" not in (result.why_company_answer or "")
+    assert "Banco XPTO" in (result.why_company_answer or "")
     assert "Kafka" in result.missing_skills_after
     assert len(result.tailored_content.anti_hallucination_warnings) >= 3
 

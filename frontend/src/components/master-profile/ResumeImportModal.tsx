@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { AlertTriangle, CheckCircle2, FileUp, Loader2, X } from "lucide-react";
 import { importProfileFromResume } from "../../services/masterProfiles";
 import type { MasterProfileImportPreview } from "../../types/masterProfile";
+import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface ResumeImportModalProps {
   isOpen: boolean;
@@ -19,6 +20,18 @@ export function ResumeImportModal({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<MasterProfileImportPreview | null>(null);
+
+  const handleResetAndClose = useCallback(() => {
+    if (isLoading) {
+      return;
+    }
+    setPreview(null);
+    setErrorMessage(null);
+    setSelectedFile(null);
+    onClose();
+  }, [isLoading, onClose]);
+
+  useEscapeKey(isOpen && !isLoading, handleResetAndClose);
 
   if (!isOpen) {
     return null;
@@ -43,13 +56,6 @@ export function ResumeImportModal({
     } finally {
       setIsLoading(false);
     }
-  }
-
-  function handleResetAndClose() {
-    setPreview(null);
-    setErrorMessage(null);
-    setSelectedFile(null);
-    onClose();
   }
 
   return (
@@ -81,10 +87,11 @@ export function ResumeImportModal({
 
         <form onSubmit={handleExtract} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">
+            <label htmlFor="import-profile-name" className="block text-xs font-medium text-slate-700">
               Nome da trilha deste perfil
             </label>
             <input
+              id="import-profile-name"
               type="text"
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}

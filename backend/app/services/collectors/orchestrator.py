@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -21,6 +22,8 @@ from app.schemas.job_posting import (
     SourceCollectSummary,
 )
 from app.services.ats_scorer import (
+    ProfileScoringContext,
+    build_profile_scoring_context,
     extract_job_keywords,
     infer_seniority,
     score_job_against_profile,
@@ -108,6 +111,7 @@ def _build_job_posting_entity(
     dedup_hash: str,
     profile: MasterProfile | None,
     scraped_at: datetime,
+    profile_context: ProfileScoringContext | None = None,
 ) -> JobPosting:
     """Constroi ORM JobPosting com palavras-chave e Score ATS deterministico."""
     keywords = extract_job_keywords(job.title, job.description_raw)
@@ -116,6 +120,7 @@ def _build_job_posting_entity(
         description_raw=job.description_raw,
         profile=profile,
         preextracted_keywords=keywords,
+        profile_context=profile_context,
     )
     return JobPosting(
         external_id=job.external_id,
@@ -163,9 +168,16 @@ async def persist_collected_job(
         profile=profile,
         scraped_at=scraped_at or utc_now(),
     )
-    session.add(entity)
-    await session.flush()
-    return entity, True
+    try:
+        async with session.begin_nested():
+            session.add(entity)
+            await session.flush()
+        return entity, True
+    except IntegrityError:
+        existing_after = (await session.execute(existing_stmt)).scalar_one_or_none()
+        if existing_after is not None:
+            return existing_after, False
+        raise
 
 
 async def collect_and_persist_jobs(
@@ -181,6 +193,7 @@ async def collect_and_persist_jobs(
     )
     sources = [src for src in request.sources if src != JobSource.MANUAL_URL]
     profile = await resolve_target_profile(session, request.profile_id)
+    profile_ctx = build_profile_scoring_context(profile) if profile is not None else None
 
     tasks = [
         _run_source_collector(
@@ -257,6 +270,7 @@ async def collect_and_persist_jobs(
                     dedup_hash=d_hash,
                     profile=profile,
                     scraped_at=now,
+                    profile_context=profile_ctx,
                 )
             )
             inserted_count += 1
@@ -275,7 +289,33 @@ async def collect_and_persist_jobs(
 
     if new_entities:
         session.add_all(new_entities)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            # Fallback resiliente em corrida concorrente de dedup_hash
+            persisted_by_source: dict[JobSource, int] = {}
+            skipped_by_source: dict[JobSource, int] = {}
+            for entity in new_entities:
+                try:
+                    async with session.begin_nested():
+                        session.add(entity)
+                        await session.flush()
+                    persisted_by_source[entity.source] = (
+                        persisted_by_source.get(entity.source, 0) + 1
+                    )
+                except IntegrityError:
+                    skipped_by_source[entity.source] = skipped_by_source.get(entity.source, 0) + 1
+            await session.commit()
+            total_inserted = sum(persisted_by_source.values())
+            total_dups = sum(s.duplicates_skipped for s in summaries) + sum(
+                skipped_by_source.values()
+            )
+            for summary in summaries:
+                if summary.error is None:
+                    conflict_skips = skipped_by_source.get(summary.source, 0)
+                    summary.inserted = max(0, summary.inserted - conflict_skips)
+                    summary.duplicates_skipped += conflict_skips
 
     finished_at = utc_now()
     return JobCollectReport(

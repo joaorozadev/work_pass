@@ -148,6 +148,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
         <div className="flex gap-2">
           <input
             type="text"
+            aria-label="Adicionar tecnologia comprovada"
             value={newSkillInput}
             onChange={(event) => setNewSkillInput(event.target.value)}
             onKeyDown={(event) => {
@@ -173,7 +174,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-slate-800">
-            Experiências Selecionadas (Reordenar / Ajustar Bullets)
+            Experiências Selecionadas (Reordenar / Ajustar Tópicos)
           </h3>
           <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
             <Lock className="h-3 w-3" />
@@ -202,7 +203,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
                   className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <Plus className="h-3 w-3" />
-                  <span>Novo bullet</span>
+                  <span>Novo tópico</span>
                 </button>
               </div>
 
@@ -213,7 +214,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
                       <button
                         type="button"
                         disabled={bulletIdx === 0}
-                        aria-label="Mover bullet para cima"
+                        aria-label="Mover tópico para cima"
                         onClick={() => moveExperienceBullet(expIdx, bulletIdx, -1)}
                         className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
                       >
@@ -222,7 +223,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
                       <button
                         type="button"
                         disabled={bulletIdx === exp.bullets.length - 1}
-                        aria-label="Mover bullet para baixo"
+                        aria-label="Mover tópico para baixo"
                         onClick={() => moveExperienceBullet(expIdx, bulletIdx, 1)}
                         className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
                       >
@@ -231,6 +232,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
                     </div>
                     <textarea
                       rows={2}
+                      aria-label={`Tópico ${bulletIdx + 1} de ${exp.role}`}
                       value={bullet}
                       onChange={(event) =>
                         updateExperienceBullet(expIdx, bulletIdx, event.target.value)
@@ -239,7 +241,7 @@ export function TailoredResumeEditor({ content, onChange }: TailoredResumeEditor
                     />
                     <button
                       type="button"
-                      aria-label="Remover bullet"
+                      aria-label="Remover tópico"
                       onClick={() => removeExperienceBullet(expIdx, bulletIdx)}
                       className="mt-1 rounded border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-rose-200 hover:text-rose-600"
                     >

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { AlertCircle, Link2, Loader2, PlusCircle, X } from "lucide-react";
 import { captureManualJob } from "../../services/jobs";
 import {
@@ -6,6 +6,7 @@ import {
   type JobPostingRead,
   type WorkModel,
 } from "../../types/jobPosting";
+import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface ManualCaptureModalProps {
   isOpen: boolean;
@@ -29,11 +30,7 @@ export function ManualCaptureModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (!isOpen) {
-    return null;
-  }
-
-  function resetFields() {
+  const resetFields = useCallback(() => {
     setUrl("");
     setTitle("");
     setCompanyName("");
@@ -41,14 +38,20 @@ export function ManualCaptureModal({
     setWorkModel("");
     setRawText("");
     setErrorMessage(null);
-  }
+  }, []);
 
-  function handleClose() {
+  const handleClose = useCallback(() => {
     if (isSubmitting) {
       return;
     }
     resetFields();
     onClose();
+  }, [isSubmitting, onClose, resetFields]);
+
+  useEscapeKey(isOpen && !isSubmitting, handleClose);
+
+  if (!isOpen) {
+    return null;
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -119,10 +122,11 @@ export function ManualCaptureModal({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">
+            <label htmlFor="capture-url" className="block text-xs font-medium text-slate-700">
               URL pública da vaga (opcional se colar o texto abaixo)
             </label>
             <input
+              id="capture-url"
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
@@ -133,10 +137,11 @@ export function ManualCaptureModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="capture-title" className="block text-xs font-medium text-slate-700">
                 Título da vaga (opcional / override)
               </label>
               <input
+                id="capture-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -146,10 +151,11 @@ export function ManualCaptureModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="capture-company" className="block text-xs font-medium text-slate-700">
                 Empresa (opcional / override)
               </label>
               <input
+                id="capture-company"
                 type="text"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
@@ -161,10 +167,11 @@ export function ManualCaptureModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="capture-location" className="block text-xs font-medium text-slate-700">
                 Localização (opcional)
               </label>
               <input
+                id="capture-location"
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
@@ -174,10 +181,11 @@ export function ManualCaptureModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="capture-work-model" className="block text-xs font-medium text-slate-700">
                 Modalidade (detecção automática se vazio)
               </label>
               <select
+                id="capture-work-model"
                 value={workModel}
                 onChange={(e) => setWorkModel(e.target.value as WorkModel | "")}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
@@ -191,10 +199,11 @@ export function ManualCaptureModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700">
+            <label htmlFor="capture-raw-text" className="block text-xs font-medium text-slate-700">
               Texto / Descrição da vaga (recomendado se o site exigir login)
             </label>
             <textarea
+              id="capture-raw-text"
               rows={6}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}

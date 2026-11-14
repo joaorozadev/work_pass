@@ -376,3 +376,89 @@ async def test_orchestrator_isolates_failures_deduplicates_and_persists(
     )
     assert report2.total_inserted == 0
     assert report2.total_duplicates_skipped >= 2
+
+
+@pytest.mark.asyncio
+async def test_url_extractor_blocks_ssrf_and_redirects_to_private_ips() -> None:
+    def redirect_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "publica.exemplo.com.br":
+            return httpx.Response(
+                302,
+                headers={"Location": "http://127.0.0.1:8000/internal-admin"},
+            )
+        return httpx.Response(200, text="should never be reached")
+
+    transport = httpx.MockTransport(redirect_handler)
+    for bad_url in (
+        "file:///etc/passwd",
+        "http://127.0.0.1:5435/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://localhost:8000/health",
+        "https://publica.exemplo.com.br/vaga-redirect",
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            await capture_manual_job(JobManualCaptureRequest(url=bad_url), transport=transport)
+        assert exc_info.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_collectors_isolate_partial_term_failures_and_programathor_location() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host.lower()
+        url_str = str(request.url)
+
+        if host == "portal.gupy.io":
+            if "term=erro" in url_str:
+                return httpx.Response(500, text="Gupy instavel")
+            if "term=nulo" in url_str:
+                payload = {
+                    "props": {
+                        "pageProps": {
+                            "initialJobList": {"data": None},
+                        }
+                    }
+                }
+                return httpx.Response(
+                    200,
+                    text=(
+                        '<script id="__NEXT_DATA__" type="application/json">'
+                        f"{json.dumps(payload)}</script>"
+                    ),
+                )
+            return httpx.Response(200, text=_sample_gupy_html())
+
+        if host == "programathor.com.br":
+            if "erro" in request.url.path:
+                return httpx.Response(503, text="Indisponivel")
+            if "/jobs/" in request.url.path:
+                return httpx.Response(
+                    200,
+                    text='<div class="line-height-2-4">Java Spring Boot e PostgreSQL.</div>',
+                )
+            # Span "Spring Boot" contem "sp" mas nao deve virar location
+            return httpx.Response(
+                200,
+                text=(
+                    '<div class="cell-list">'
+                    '<a href="/jobs/7777"><h3>Dev Java Pleno</h3></a>'
+                    "<span>Acme Tech</span><span>Spring Boot</span>"
+                    "</div>"
+                ),
+            )
+
+        return httpx.Response(404, text="Not found")
+
+    transport = httpx.MockTransport(handler)
+    gupy_jobs = await collect_gupy_jobs(
+        search_terms=["Python", "nulo", "erro"],
+        transport=transport,
+    )
+    assert len(gupy_jobs) == 1
+    assert gupy_jobs[0].company_name == "Nubank"
+
+    prog_jobs = await collect_programathor_jobs(
+        search_terms=["Java", "erro"],
+        transport=transport,
+    )
+    assert len(prog_jobs) == 1
+    assert prog_jobs[0].location is None

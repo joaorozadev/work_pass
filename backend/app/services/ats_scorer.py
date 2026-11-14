@@ -327,6 +327,13 @@ _COMPILED_SKILL_PATTERNS: list[tuple[SkillSpec, tuple[re.Pattern[str], ...]]] = 
     (spec, tuple(_compile_alias_pattern(alias) for alias in spec.aliases)) for spec in SKILL_SPECS
 ]
 
+_COMPILED_DOMAIN_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    label: tuple(
+        re.compile(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])") for term in terms
+    )
+    for label, terms in DOMAIN_KEYWORDS.items()
+}
+
 _NICE_HEADER_RE = re.compile(
     r"\b(?:diferenciais|diferencial|desejavel|desejaveis|sera um plus"
     r"|nice to have|bonus|preferred)\b"
@@ -336,10 +343,62 @@ _REQ_HEADER_RE = re.compile(
     r"|qualificacoes|requirements|must have)\b"
 )
 
+_WORK_MODEL_HYBRID_RE = re.compile(r"\bhibrid[oa]\b|\bhybrid\b")
+_WORK_MODEL_REMOTE_RE = re.compile(
+    r"\bremoto\b|\bremote\b|\bhome\s*office\b|\b100%\s*remoto\b|\bteletrabalho\b"
+)
+_WORK_MODEL_ONSITE_RE = re.compile(r"\bpresencial\b|\bon-?site\b|\bno local\b")
 
-def extract_canonical_skills(text: str | None) -> list[str]:
-    """Extrai habilidades tecnicas canonicas ordenadas pela primeira ocorrencia."""
-    normalized = strip_accents_lower(text)
+_SENIORITY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\b(?:estagio|estagiario|intern|internship|trainee|aprendiz)\b"),
+        "Estagio/Trainee",
+    ),
+    (
+        re.compile(r"\b(?:principal|staff|especialista|tech lead|arquiteto|head|lead)\b"),
+        "Especialista/Lead",
+    ),
+    (re.compile(r"\b(?:senior|sr)\b\.?"), "Senior"),
+    (re.compile(r"\b(?:pleno|pl|mid-level|mid level|pleno/senior)\b\.?"), "Pleno"),
+    (re.compile(r"\b(?:junior|jr|entry[- ]level)\b\.?"), "Junior"),
+)
+
+_TRACK_BACKEND_RE = re.compile(
+    r"\b(?:backend|back-end|back end|api|microsservicos|microservices)\b"
+)
+_TRACK_DATA_RE = re.compile(
+    r"\b(?:dados|data engineer|engenheiro de dados|engenharia de dados|"
+    r"analytics|bi|etl|elt|pyspark|airflow|dbt)\b"
+)
+_TRACK_FRONTEND_RE = re.compile(r"\b(?:frontend|front-end|front end|react|angular|vue|ui)\b")
+_TRACK_FULLSTACK_RE = re.compile(r"\b(?:fullstack|full-stack|full stack)\b")
+_TRACK_INFRA_RE = re.compile(
+    r"\b(?:devops|sre|infraestrutura|cloud engineer|platform engineer)\b"
+)
+
+_ALPHA_TOKEN_RE = re.compile(r"[a-z]{4,}")
+_METRIC_BULLET_RE = re.compile(r"\d+%|\d+x|\d+\s*(?:ms|s|k|m|mil|requisicoes|usuarios)")
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileScoringContext:
+    """Contexto factual pre-computado de um MasterProfile para pontuacao em lote."""
+
+    profile_id: str
+    profile_name: str
+    target_role: str | None
+    skills: frozenset[str]
+    text: str
+    text_norm: str
+    tokens: frozenset[str]
+    tracks: frozenset[str]
+    role_tokens: frozenset[str]
+    seniority: str | None
+    structure_score: float
+    matched_domains: frozenset[str]
+
+
+def _extract_canonical_skills_from_normalized(normalized: str) -> list[str]:
     if not normalized:
         return []
 
@@ -357,20 +416,22 @@ def extract_canonical_skills(text: str | None) -> list[str]:
     return [canonical for _, canonical in hits]
 
 
+def extract_canonical_skills(text: str | None) -> list[str]:
+    """Extrai habilidades tecnicas canonicas ordenadas pela primeira ocorrencia."""
+    return _extract_canonical_skills_from_normalized(strip_accents_lower(text))
+
+
 def infer_work_model(text: str | None) -> WorkModel:
     """Detecta modalidade de trabalho (Remoto/Hibrido/Presencial) a partir do texto."""
     normalized = strip_accents_lower(text)
     if not normalized:
         return WorkModel.UNSPECIFIED
 
-    if re.search(r"\bhibrid[oa]\b|\bhybrid\b", normalized):
+    if _WORK_MODEL_HYBRID_RE.search(normalized):
         return WorkModel.HYBRID
-    if re.search(
-        r"\bremoto\b|\bremote\b|\bhome\s*office\b|\b100%\s*remoto\b|\bteletrabalho\b",
-        normalized,
-    ):
+    if _WORK_MODEL_REMOTE_RE.search(normalized):
         return WorkModel.REMOTE
-    if re.search(r"\bpresencial\b|\bon-?site\b|\bno local\b", normalized):
+    if _WORK_MODEL_ONSITE_RE.search(normalized):
         return WorkModel.ONSITE
     return WorkModel.UNSPECIFIED
 
@@ -383,51 +444,41 @@ def infer_seniority(title: str | None, description: str | None = None) -> str | 
     for source_text in (title_norm, desc_norm):
         if not source_text:
             continue
-        if re.search(r"\b(?:estagio|estagiario|intern|internship|trainee|aprendiz)\b", source_text):
-            return "Estagio/Trainee"
-        if re.search(
-            r"\b(?:principal|staff|especialista|tech lead|arquiteto|head|lead)\b", source_text
-        ):
-            return "Especialista/Lead"
-        if re.search(r"\b(?:senior|sr)\b\.?", source_text):
-            return "Senior"
-        if re.search(r"\b(?:pleno|pl|mid-level|mid level|pleno/senior)\b\.?", source_text):
-            return "Pleno"
-        if re.search(r"\b(?:junior|jr|entry[- ]level)\b\.?", source_text):
-            return "Junior"
+        for pattern, label in _SENIORITY_PATTERNS:
+            if pattern.search(source_text):
+                return label
 
     return None
 
 
 def extract_job_keywords(title: str, description_raw: str) -> dict[str, Any]:
     """Extrai habilidades obrigatorias/desejaveis, dominio e atributos da vaga."""
-    combined = f"{title}\n{description_raw}".strip()
-    all_skills = extract_canonical_skills(combined)
-
+    title_norm = strip_accents_lower(title)
     normalized_desc = strip_accents_lower(description_raw)
+    normalized_combined = f"{title_norm}\n{normalized_desc}".strip()
+
+    all_skills = _extract_canonical_skills_from_normalized(normalized_combined)
+
     required_skills: list[str] = []
     nice_to_have_skills: list[str] = []
 
     nice_match = _NICE_HEADER_RE.search(normalized_desc)
     req_match = _REQ_HEADER_RE.search(normalized_desc)
     if nice_match and (req_match is None or nice_match.start() >= req_match.start()):
-        before_nice = f"{title}\n{normalized_desc[: nice_match.start()]}"
+        before_nice = f"{title_norm}\n{normalized_desc[: nice_match.start()]}".strip()
         after_nice = normalized_desc[nice_match.start() :]
-        required_set = set(extract_canonical_skills(before_nice))
-        nice_set = set(extract_canonical_skills(after_nice)) - required_set
+        required_set = set(_extract_canonical_skills_from_normalized(before_nice))
+        nice_set = set(_extract_canonical_skills_from_normalized(after_nice)) - required_set
         required_skills = [s for s in all_skills if s in required_set]
         nice_to_have_skills = [s for s in all_skills if s in nice_set]
     else:
         required_skills = list(all_skills)
 
-    domain_hits: list[str] = []
-    normalized_combined = strip_accents_lower(combined)
-    for domain_label, terms in DOMAIN_KEYWORDS.items():
-        if any(
-            re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", normalized_combined)
-            for term in terms
-        ):
-            domain_hits.append(domain_label)
+    domain_hits = [
+        domain_label
+        for domain_label, patterns in _COMPILED_DOMAIN_PATTERNS.items()
+        if any(pattern.search(normalized_combined) for pattern in patterns)
+    ]
 
     return {
         "hard_skills": all_skills,
@@ -435,7 +486,7 @@ def extract_job_keywords(title: str, description_raw: str) -> dict[str, Any]:
         "nice_to_have_skills": nice_to_have_skills,
         "domain_keywords": domain_hits,
         "detected_seniority": infer_seniority(title, description_raw),
-        "detected_work_model": infer_work_model(combined).value,
+        "detected_work_model": infer_work_model(normalized_combined).value,
     }
 
 
@@ -498,26 +549,22 @@ def _detect_track(text: str | None) -> set[str]:
     if not norm:
         return set()
     tracks: set[str] = set()
-    if re.search(r"\b(?:backend|back-end|back end|api|microsservicos|microservices)\b", norm):
+    if _TRACK_BACKEND_RE.search(norm):
         tracks.add("backend")
-    if re.search(
-        r"\b(?:dados|data engineer|engenheiro de dados|engenharia de dados|"
-        r"analytics|bi|etl|elt|pyspark|airflow|dbt)\b",
-        norm,
-    ):
+    if _TRACK_DATA_RE.search(norm):
         tracks.add("data")
-    if re.search(r"\b(?:frontend|front-end|front end|react|angular|vue|ui)\b", norm):
+    if _TRACK_FRONTEND_RE.search(norm):
         tracks.add("frontend")
-    if re.search(r"\b(?:fullstack|full-stack|full stack)\b", norm):
+    if _TRACK_FULLSTACK_RE.search(norm):
         tracks.update({"backend", "frontend"})
-    if re.search(r"\b(?:devops|sre|infraestrutura|cloud engineer|platform engineer)\b", norm):
+    if _TRACK_INFRA_RE.search(norm):
         tracks.add("infra")
     return tracks
 
 
 def _tokenize_meaningful(text: str | None) -> set[str]:
     norm = strip_accents_lower(text)
-    tokens = re.findall(r"[a-z]{4,}", norm)
+    tokens = _ALPHA_TOKEN_RE.findall(norm)
     return {tok for tok in tokens if tok not in _PORTUGUESE_STOPWORDS}
 
 
@@ -525,9 +572,9 @@ def _compute_hard_skills_score(
     *,
     required_skills: list[str],
     nice_to_have_skills: list[str],
-    profile_skills: set[str],
+    profile_skills: set[str] | frozenset[str],
     job_tokens: set[str],
-    profile_tokens: set[str],
+    profile_tokens: set[str] | frozenset[str],
 ) -> tuple[float, list[str], list[str]]:
     weighted_total = 0.0
     weighted_matched = 0.0
@@ -566,27 +613,19 @@ def _compute_title_seniority_score(
     *,
     job_title: str,
     job_seniority: str | None,
-    profile: MasterProfile,
-    profile_text: str,
+    ctx: ProfileScoringContext,
 ) -> float:
-    role_reference = f"{profile.target_role or ''} " + " ".join(
-        str(exp.get("role", "")) for exp in (profile.experiences or []) if isinstance(exp, dict)
-    )
-
     job_tracks = _detect_track(job_title)
-    profile_tracks = _detect_track(role_reference)
-    if job_tracks and profile_tracks:
-        track_score = 100.0 if (job_tracks & profile_tracks) else 25.0
+    if job_tracks and ctx.tracks:
+        track_score = 100.0 if (job_tracks & ctx.tracks) else 25.0
     else:
         job_title_tokens = _tokenize_meaningful(job_title)
-        profile_role_tokens = _tokenize_meaningful(role_reference)
         if job_title_tokens:
-            overlap = len(job_title_tokens & profile_role_tokens)
+            overlap = len(job_title_tokens & ctx.role_tokens)
             track_score = min(100.0, 35.0 + (overlap / len(job_title_tokens)) * 65.0)
         else:
             track_score = 55.0
 
-    profile_seniority = infer_seniority(profile.target_role, profile_text)
     rank = {
         "Estagio/Trainee": 1,
         "Junior": 2,
@@ -594,8 +633,8 @@ def _compute_title_seniority_score(
         "Senior": 4,
         "Especialista/Lead": 5,
     }
-    if job_seniority and profile_seniority:
-        diff = abs(rank[job_seniority] - rank[profile_seniority])
+    if job_seniority and ctx.seniority:
+        diff = abs(rank[job_seniority] - rank[ctx.seniority])
         seniority_score = 100.0 if diff == 0 else (75.0 if diff == 1 else 40.0)
     else:
         seniority_score = 75.0
@@ -607,25 +646,16 @@ def _compute_domain_score(
     *,
     job_domain_keywords: list[str],
     job_tokens: set[str],
-    profile_text: str,
-    profile_tokens: set[str],
+    ctx: ProfileScoringContext,
 ) -> float:
-    profile_norm = strip_accents_lower(profile_text)
     if job_domain_keywords:
-        matched_domains = 0
-        for label in job_domain_keywords:
-            terms = DOMAIN_KEYWORDS.get(label, ())
-            if any(
-                re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", profile_norm)
-                for term in terms
-            ):
-                matched_domains += 1
+        matched_domains = sum(1 for label in job_domain_keywords if label in ctx.matched_domains)
         domain_ratio = matched_domains / len(job_domain_keywords)
         return round(domain_ratio * 100.0, 1)
 
     if not job_tokens:
         return 50.0
-    overlap = len(job_tokens & profile_tokens)
+    overlap = len(job_tokens & ctx.tokens)
     return round(min(100.0, (overlap / max(6, min(len(job_tokens), 18))) * 100.0), 1)
 
 
@@ -642,10 +672,7 @@ def _compute_structure_score(profile: MasterProfile) -> float:
     if bullets:
         score += 25.0
         bullets_norm = [strip_accents_lower(b) for b in bullets]
-        has_metrics = any(
-            re.search(r"\d+%|\d+x|\d+\s*(?:ms|s|k|m|mil|requisicoes|usuarios)", b)
-            for b in bullets_norm
-        )
+        has_metrics = any(_METRIC_BULLET_RE.search(b) for b in bullets_norm)
         has_action = any(any(verb in b for verb in _ACTION_VERBS) for b in bullets_norm)
         if has_metrics:
             score += 20.0
@@ -659,11 +686,42 @@ def _compute_structure_score(profile: MasterProfile) -> float:
     return min(100.0, round(score, 1))
 
 
+def build_profile_scoring_context(profile: MasterProfile) -> ProfileScoringContext:
+    """Pre-computa atributos do Perfil Mestre para acelerar pontuacoes em lote."""
+    profile_skills = frozenset(collect_profile_skills(profile))
+    profile_text = _collect_profile_text(profile)
+    profile_norm = strip_accents_lower(profile_text)
+    profile_tokens = frozenset(_tokenize_meaningful(profile_text))
+    role_reference = f"{profile.target_role or ''} " + " ".join(
+        str(exp.get("role", "")) for exp in (profile.experiences or []) if isinstance(exp, dict)
+    )
+    matched_domains = frozenset(
+        label
+        for label, patterns in _COMPILED_DOMAIN_PATTERNS.items()
+        if any(pattern.search(profile_norm) for pattern in patterns)
+    )
+    return ProfileScoringContext(
+        profile_id=str(profile.id),
+        profile_name=profile.profile_name,
+        target_role=profile.target_role,
+        skills=profile_skills,
+        text=profile_text,
+        text_norm=profile_norm,
+        tokens=profile_tokens,
+        tracks=frozenset(_detect_track(role_reference)),
+        role_tokens=frozenset(_tokenize_meaningful(role_reference)),
+        seniority=infer_seniority(profile.target_role, profile_text),
+        structure_score=_compute_structure_score(profile),
+        matched_domains=matched_domains,
+    )
+
+
 def _build_recommendations(
     *,
     matched_skills: list[str],
     missing_skills: list[str],
-    profile: MasterProfile,
+    profile_name: str,
+    target_role: str | None,
     structure_score: float,
     title_match_score: float,
     job_title: str,
@@ -672,7 +730,7 @@ def _build_recommendations(
     if matched_skills:
         top_matched = ", ".join(matched_skills[:5])
         recommendations.append(
-            f"Destaque no resumo do perfil {profile.profile_name} "
+            f"Destaque no resumo do perfil {profile_name} "
             f"sua experiencia comprovada em: {top_matched}."
         )
     if missing_skills:
@@ -682,7 +740,7 @@ def _build_recommendations(
             "adicione ao Perfil Mestre somente se voce possuir experiencia real."
         )
     if title_match_score < 60.0:
-        profile_focus = profile.target_role or profile.profile_name
+        profile_focus = target_role or profile_name
         recommendations.append(
             f"O foco de '{job_title}' difere parcialmente de '{profile_focus}'; "
             "compare o score com outra trilha."
@@ -706,15 +764,21 @@ def score_job_against_profile(
     description_raw: str,
     profile: MasterProfile | None,
     preextracted_keywords: dict[str, Any] | None = None,
+    profile_context: ProfileScoringContext | None = None,
 ) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """Calcula Score ATS deterministico (0-100) e detalhamento sem nenhuma chamada LLM."""
     keywords = preextracted_keywords or extract_job_keywords(title, description_raw)
-    required_skills = list(keywords.get("required_skills") or keywords.get("hard_skills") or [])
+    raw_required = keywords.get("required_skills")
+    required_skills = (
+        list(raw_required)
+        if raw_required is not None
+        else list(keywords.get("hard_skills") or [])
+    )
     nice_to_have = list(keywords.get("nice_to_have_skills") or [])
     domain_keywords = list(keywords.get("domain_keywords") or [])
     detected_seniority = keywords.get("detected_seniority")
 
-    if profile is None:
+    if profile is None and profile_context is None:
         breakdown = {
             "profile_id": None,
             "profile_name": None,
@@ -730,31 +794,27 @@ def score_job_against_profile(
         }
         return 0, breakdown, keywords
 
-    profile_skills = collect_profile_skills(profile)
-    profile_text = _collect_profile_text(profile)
+    ctx = profile_context or build_profile_scoring_context(profile)  # type: ignore[arg-type]
     job_tokens = _tokenize_meaningful(f"{title} {description_raw}")
-    profile_tokens = _tokenize_meaningful(profile_text)
 
     hard_score, matched_skills, missing_skills = _compute_hard_skills_score(
         required_skills=required_skills,
         nice_to_have_skills=nice_to_have,
-        profile_skills=profile_skills,
+        profile_skills=ctx.skills,
         job_tokens=job_tokens,
-        profile_tokens=profile_tokens,
+        profile_tokens=ctx.tokens,
     )
     title_score = _compute_title_seniority_score(
         job_title=title,
         job_seniority=detected_seniority,
-        profile=profile,
-        profile_text=profile_text,
+        ctx=ctx,
     )
     domain_score = _compute_domain_score(
         job_domain_keywords=domain_keywords,
         job_tokens=job_tokens,
-        profile_text=profile_text,
-        profile_tokens=profile_tokens,
+        ctx=ctx,
     )
-    structure_score = _compute_structure_score(profile)
+    structure_score = ctx.structure_score
 
     weighted = 0.45 * hard_score + 0.25 * title_score + 0.20 * domain_score + 0.10 * structure_score
     final_score = max(0, min(100, round(weighted)))
@@ -762,15 +822,16 @@ def score_job_against_profile(
     recommendations = _build_recommendations(
         matched_skills=matched_skills,
         missing_skills=missing_skills,
-        profile=profile,
+        profile_name=ctx.profile_name,
+        target_role=ctx.target_role,
         structure_score=structure_score,
         title_match_score=title_score,
         job_title=title,
     )
 
     breakdown = {
-        "profile_id": str(profile.id),
-        "profile_name": profile.profile_name,
+        "profile_id": ctx.profile_id,
+        "profile_name": ctx.profile_name,
         "matched_skills": matched_skills,
         "missing_skills": missing_skills,
         "hard_skills_score": hard_score,

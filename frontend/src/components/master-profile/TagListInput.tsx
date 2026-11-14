@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { Plus, X } from "lucide-react";
 
 interface TagListInputProps {
@@ -15,6 +15,7 @@ export function TagListInput({
   onChange,
 }: TagListInputProps) {
   const [draft, setDraft] = useState("");
+  const inputId = useId();
 
   function commitTags(rawInput: string) {
     const parts = rawInput
@@ -54,9 +55,10 @@ export function TagListInput({
 
   return (
     <div>
-      <label className="block text-xs font-medium text-slate-700">{label}</label>
+      <label htmlFor={inputId} className="block text-xs font-medium text-slate-700">{label}</label>
       <div className="mt-1.5 flex gap-2">
         <input
+          id={inputId}
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

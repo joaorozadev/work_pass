@@ -197,6 +197,23 @@ class MasterProfileUpdate(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+    _NON_NULLABLE_FIELDS = frozenset(
+        {
+            "profile_name",
+            "is_default",
+            "full_name",
+            "email",
+            "phone",
+            "location",
+            "base_summary",
+            "experiences",
+            "education",
+            "skills",
+            "projects",
+            "certifications",
+        }
+    )
+
     profile_name: str | None = Field(default=None, min_length=1, max_length=120)
     target_role: str | None = Field(default=None, max_length=160)
     is_default: bool | None = None
@@ -230,6 +247,20 @@ class MasterProfileUpdate(BaseModel):
     @classmethod
     def validate_profile_urls(cls, value: str | None) -> str | None:
         return _normalize_optional_url(value)
+
+    @field_validator("target_role")
+    @classmethod
+    def normalize_target_role(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return value.strip()
+
+    @model_validator(mode="after")
+    def reject_null_on_required_fields(self) -> "MasterProfileUpdate":
+        for field_name in self._NON_NULLABLE_FIELDS:
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"O campo '{field_name}' nao pode ser nulo.")
+        return self
 
 
 class MasterProfileRead(MasterProfileBase):

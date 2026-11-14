@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import type { ApplicationCardRead } from "../../types/application";
@@ -19,6 +20,8 @@ export function KanbanColumn({ column, cards, onOpenDetail }: KanbanColumnProps)
     },
   });
 
+  const cardIds = useMemo(() => cards.map((card) => card.id), [cards]);
+
   return (
     <div className="flex w-72 shrink-0 flex-col rounded-xl border border-slate-200 bg-slate-50/90">
       <div
@@ -37,7 +40,7 @@ export function KanbanColumn({ column, cards, onOpenDetail }: KanbanColumnProps)
         }`}
       >
         <SortableContext
-          items={cards.map((card) => card.id)}
+          items={cardIds}
           strategy={verticalListSortingStrategy}
         >
           {cards.length === 0 ? (

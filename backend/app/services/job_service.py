@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.application import Application
@@ -21,7 +23,11 @@ from app.schemas.job_posting import (
     JobSaveApplicationResponse,
 )
 from app.services.application_service import append_status_transition
-from app.services.ats_scorer import score_job_against_profile
+from app.services.ats_scorer import (
+    ProfileScoringContext,
+    build_profile_scoring_context,
+    score_job_against_profile,
+)
 from app.services.collectors.orchestrator import (
     persist_collected_job,
     resolve_target_profile,
@@ -53,14 +59,19 @@ def _to_job_read(
     job: JobPosting,
     app_map: dict[uuid.UUID, uuid.UUID],
     override_profile: MasterProfile | None = None,
+    override_profile_ctx: ProfileScoringContext | None = None,
+    precomputed_score: tuple[int, dict[str, Any]] | None = None,
 ) -> JobPostingRead:
     app_id = app_map.get(job.id)
-    if override_profile is not None:
+    if precomputed_score is not None:
+        score, breakdown = precomputed_score
+    elif override_profile is not None or override_profile_ctx is not None:
         score, breakdown, _ = score_job_against_profile(
             title=job.title,
             description_raw=job.description_raw,
             profile=override_profile,
             preextracted_keywords=job.extracted_keywords or None,
+            profile_context=override_profile_ctx,
         )
     else:
         score = job.ats_score
@@ -157,15 +168,32 @@ async def list_jobs(
 
     # Recalcula em memoria se houver profile_id para comparar Backend vs Dados sem alterar DB
     if override_profile is not None:
+        profile_ctx = build_profile_scoring_context(override_profile)
         rows = list((await session.execute(base_stmt)).scalars().all())
-        app_map = await _get_saved_application_map(session, [row.id for row in rows])
-        evaluated = [_to_job_read(row, app_map, override_profile=override_profile) for row in rows]
-        filtered = [item for item in evaluated if item.ats_score >= min_score]
-        filtered.sort(key=lambda item: (item.ats_score, item.scraped_at), reverse=True)
-        paginated = filtered[offset : offset + limit]
+        scored_rows: list[tuple[int, JobPosting, dict[str, Any]]] = []
+        for row in rows:
+            score, breakdown, _ = score_job_against_profile(
+                title=row.title,
+                description_raw=row.description_raw,
+                profile=override_profile,
+                preextracted_keywords=row.extracted_keywords or None,
+                profile_context=profile_ctx,
+            )
+            if score >= min_score:
+                scored_rows.append((score, row, breakdown))
+        scored_rows.sort(key=lambda item: (item[0], item[1].scraped_at), reverse=True)
+        total_filtered = len(scored_rows)
+        paged_scored = scored_rows[offset : offset + limit]
+        app_map = await _get_saved_application_map(
+            session, [row.id for _, row, _ in paged_scored]
+        )
+        paginated = [
+            _to_job_read(row, app_map, precomputed_score=(score, breakdown))
+            for score, row, breakdown in paged_scored
+        ]
         return JobListResponse(
             items=paginated,
-            total=len(filtered),
+            total=total_filtered,
             evaluated_profile_id=override_profile.id,
             evaluated_profile_name=override_profile.profile_name,
         )
@@ -256,6 +284,7 @@ async def rescore_all_jobs(
             detail="Cadastre ao menos um Perfil Mestre antes de recalcular o Score ATS.",
         )
 
+    profile_ctx = build_profile_scoring_context(profile)
     rows = list((await session.execute(select(JobPosting))).scalars().all())
     for job in rows:
         score, breakdown, keywords = score_job_against_profile(
@@ -263,6 +292,7 @@ async def rescore_all_jobs(
             description_raw=job.description_raw,
             profile=profile,
             preextracted_keywords=job.extracted_keywords or None,
+            profile_context=profile_ctx,
         )
         job.ats_score = score
         job.ats_breakdown = breakdown
@@ -325,7 +355,22 @@ async def save_job_to_application(
         from_status_override=None,
     )
     session.add(application)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        existing = (await session.execute(existing_stmt)).scalar_one_or_none()
+        if existing is not None:
+            return JobSaveApplicationResponse(
+                application_id=existing.id,
+                job_posting_id=job.id,
+                status=existing.status,
+                already_existed=True,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conflito ao salvar candidatura no Kanban. Tente novamente.",
+        ) from exc
     await session.refresh(application)
 
     return JobSaveApplicationResponse(

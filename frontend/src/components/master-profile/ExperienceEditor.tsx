@@ -98,8 +98,9 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
 
             <div className="grid gap-4 md:grid-cols-2">
               <div>
-                <label className="block text-xs font-medium text-slate-700">Cargo *</label>
+                <label htmlFor={`exp-role-${idx}`} className="block text-xs font-medium text-slate-700">Cargo *</label>
                 <input
+                  id={`exp-role-${idx}`}
                   type="text"
                   required
                   value={exp.role}
@@ -110,8 +111,9 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Empresa *</label>
+                <label htmlFor={`exp-company-${idx}`} className="block text-xs font-medium text-slate-700">Empresa *</label>
                 <input
+                  id={`exp-company-${idx}`}
                   type="text"
                   required
                   value={exp.company}
@@ -122,8 +124,9 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700">Início *</label>
+                <label htmlFor={`exp-start-${idx}`} className="block text-xs font-medium text-slate-700">Início *</label>
                 <input
+                  id={`exp-start-${idx}`}
                   type="text"
                   required
                   value={exp.start_date}
@@ -135,7 +138,7 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
 
               <div>
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-medium text-slate-700">Fim</label>
+                  <label htmlFor={`exp-end-${idx}`} className="block text-xs font-medium text-slate-700">Fim</label>
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
                     <input
                       type="checkbox"
@@ -152,6 +155,7 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
                   </label>
                 </div>
                 <input
+                  id={`exp-end-${idx}`}
                   type="text"
                   disabled={exp.is_current}
                   value={exp.is_current ? "Atual" : (exp.end_date ?? "")}
@@ -162,8 +166,9 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700">Localização</label>
+                <label htmlFor={`exp-location-${idx}`} className="block text-xs font-medium text-slate-700">Localização</label>
                 <input
+                  id={`exp-location-${idx}`}
                   type="text"
                   value={exp.location ?? ""}
                   onChange={(e) => updateAt(idx, { location: e.target.value || null })}
@@ -182,9 +187,9 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="block text-xs font-medium text-slate-700">
-                  Realizações e Responsabilidades (Bullet points)
-                </label>
+                <span className="block text-xs font-medium text-slate-700">
+                  Realizações e Responsabilidades (Tópicos)
+                </span>
                 <button
                   type="button"
                   onClick={() => addBullet(idx)}
@@ -198,6 +203,7 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
                 <div key={bulletIdx} className="flex gap-2">
                   <input
                     type="text"
+                    aria-label={`Tópico ${bulletIdx + 1} da experiência ${idx + 1}`}
                     value={bullet}
                     onChange={(e) => updateBullet(idx, bulletIdx, e.target.value)}
                     placeholder="Ex.: Reduziu o tempo médio de resposta da API em 40%..."

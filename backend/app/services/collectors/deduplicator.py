@@ -50,13 +50,19 @@ _TRACKING_QUERY_PARAMS = {
 }
 
 
+_NON_ALNUM_SPACE_RE = re.compile(r"[^a-z0-9\s]")
+_WHITESPACE_RE = re.compile(r"\s+")
+_GENDER_PAREN_RE = re.compile(r"\((?:a|o)\)")
+_TITLE_CLEAN_RE = re.compile(r"[^a-z0-9+#.\s]")
+
+
 def strip_accents_lower(text: str | None) -> str:
     """Remove acentos, converte para minusculas e normaliza espacos."""
     if not text:
         return ""
     decomposed = unicodedata.normalize("NFD", text)
     no_marks = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
-    return re.sub(r"\s+", " ", no_marks).strip().lower()
+    return _WHITESPACE_RE.sub(" ", no_marks).strip().lower()
 
 
 def normalize_company_name(company_name: str | None) -> str:
@@ -64,8 +70,8 @@ def normalize_company_name(company_name: str | None) -> str:
     cleaned = strip_accents_lower(company_name)
     cleaned = cleaned.replace("&", " e ")
     cleaned = _CORPORATE_SUFFIXES_RE.sub(" ", cleaned)
-    cleaned = re.sub(r"[^a-z0-9\s]", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = _NON_ALNUM_SPACE_RE.sub(" ", cleaned)
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
     if cleaned in _CONFIDENTIAL_COMPANY_NAMES:
         return ""
     return cleaned
@@ -75,9 +81,9 @@ def normalize_job_title(title: str | None) -> str:
     """Normaliza titulo da vaga removendo marcadores de modalidade/genero."""
     cleaned = strip_accents_lower(title)
     cleaned = _TITLE_NOISE_RE.sub(" ", cleaned)
-    cleaned = re.sub(r"\((?:a|o)\)", "", cleaned)
-    cleaned = re.sub(r"[^a-z0-9+#.\s]", " ", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = _GENDER_PAREN_RE.sub("", cleaned)
+    cleaned = _TITLE_CLEAN_RE.sub(" ", cleaned)
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
 
 
 def canonicalize_url(url: str | None) -> str:

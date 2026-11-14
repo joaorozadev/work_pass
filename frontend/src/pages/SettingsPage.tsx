@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -17,6 +17,8 @@ import {
   Trash2,
   Wifi,
 } from "lucide-react";
+import { FeedbackBanner, type FeedbackMessage } from "../components/common/FeedbackBanner";
+import { isAbortError } from "../services/api";
 import {
   getImapStatus,
   listEmailEvents,
@@ -120,9 +122,9 @@ export function SettingsPage() {
   const [isSyncingImap, setIsSyncingImap] = useState(false);
   const [testResult, setTestResult] = useState<EmailTestConnectionResponse | null>(null);
   const [syncReport, setSyncReport] = useState<EmailSyncReport | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(
-    null,
-  );
+  const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
+
+  const isMountedRef = useRef(true);
 
   const applySettingsToForm = useCallback((data: AppSettingsRead) => {
     setSettings(data);
@@ -151,31 +153,48 @@ export function SettingsPage() {
     setInhireTenantsText(data.inhire_tenants.join("\n"));
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const [cfg, llm, imap, events] = await Promise.all([
-        getAppSettings(),
-        getLlmProvidersStatus().catch(() => null),
-        getImapStatus().catch(() => null),
-        listEmailEvents(12).catch(() => []),
-      ]);
-      applySettingsToForm(cfg);
-      setProvidersStatus(llm);
-      setImapStatus(imap);
-      setEmailEvents(events);
-    } catch (err: unknown) {
-      setFeedback({
-        kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao carregar configurações do sistema.",
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  }, [applySettingsToForm]);
+  const loadAll = useCallback(
+    async (signal?: AbortSignal) => {
+      setIsLoading(true);
+      try {
+        const [cfg, llm, imap, events] = await Promise.all([
+          getAppSettings(signal),
+          getLlmProvidersStatus(signal).catch(() => null),
+          getImapStatus(signal).catch(() => null),
+          listEmailEvents(12, signal).catch(() => []),
+        ]);
+        if (!isMountedRef.current || signal?.aborted) {
+          return;
+        }
+        applySettingsToForm(cfg);
+        setProvidersStatus(llm);
+        setImapStatus(imap);
+        setEmailEvents(events);
+      } catch (err: unknown) {
+        if (isMountedRef.current && !isAbortError(err)) {
+          setFeedback({
+            kind: "error",
+            text:
+              err instanceof Error ? err.message : "Erro ao carregar configurações do sistema.",
+          });
+        }
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [applySettingsToForm],
+  );
 
   useEffect(() => {
-    void loadAll();
+    isMountedRef.current = true;
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => {
+      isMountedRef.current = false;
+      controller.abort();
+    };
   }, [loadAll]);
 
   async function handleSaveSettings(event: FormEvent) {
@@ -330,22 +349,7 @@ export function SettingsPage() {
 
   return (
     <form onSubmit={handleSaveSettings} className="space-y-6">
-      {feedback && (
-        <div
-          className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs ${
-            feedback.kind === "success"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-900"
-          }`}
-        >
-          {feedback.kind === "success" ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-          ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
+      <FeedbackBanner feedback={feedback} />
 
       {/* Barra superior com resumo de salvamento */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-xs">
@@ -484,6 +488,7 @@ export function SettingsPage() {
                     type="button"
                     onClick={() => setShowGeminiKey((v) => !v)}
                     className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700"
+                    aria-label={showGeminiKey ? "Ocultar chave Gemini" : "Exibir chave Gemini"}
                     title={showGeminiKey ? "Ocultar chave" : "Exibir chave digitada"}
                   >
                     {showGeminiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -496,6 +501,7 @@ export function SettingsPage() {
                       setClearGeminiKey(true);
                       setGeminiKeyInput("");
                     }}
+                    aria-label="Remover chave Gemini salva ao salvar"
                     title="Remover chave salva ao salvar"
                     className="rounded-lg border border-rose-200 bg-white px-2 text-rose-700 hover:bg-rose-50"
                   >
@@ -568,6 +574,7 @@ export function SettingsPage() {
                     type="button"
                     onClick={() => setShowGroqKey((v) => !v)}
                     className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700"
+                    aria-label={showGroqKey ? "Ocultar chave Groq" : "Exibir chave Groq"}
                     title={showGroqKey ? "Ocultar chave" : "Exibir chave digitada"}
                   >
                     {showGroqKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -580,6 +587,7 @@ export function SettingsPage() {
                       setClearGroqKey(true);
                       setGroqKeyInput("");
                     }}
+                    aria-label="Remover chave Groq salva ao salvar"
                     title="Remover chave salva ao salvar"
                     className="rounded-lg border border-rose-200 bg-white px-2 text-rose-700 hover:bg-rose-50"
                   >
@@ -840,6 +848,7 @@ export function SettingsPage() {
                   type="button"
                   onClick={() => setShowImapPassword((v) => !v)}
                   className="absolute inset-y-0 right-2 flex items-center text-slate-400 hover:text-slate-700"
+                  aria-label={showImapPassword ? "Ocultar senha IMAP" : "Exibir senha IMAP"}
                   title={showImapPassword ? "Ocultar senha" : "Exibir senha digitada"}
                 >
                   {showImapPassword ? (
@@ -856,6 +865,7 @@ export function SettingsPage() {
                     setClearImapPassword(true);
                     setImapPasswordInput("");
                   }}
+                  aria-label="Remover senha de app IMAP salva"
                   title="Remover senha salva"
                   className="rounded-lg border border-rose-200 bg-white px-2.5 text-rose-700 hover:bg-rose-50"
                 >
@@ -941,7 +951,7 @@ export function SettingsPage() {
                 <p className="mt-0.5 text-[11px] opacity-90">
                   Servidor {testResult.host}:{testResult.port} •{" "}
                   {testResult.inbox_message_count ?? 0} mensagens na INBOX • modo{" "}
-                  {testResult.readonly_verified ? "readonly=True verificado" : "somente leitura"}
+                  {testResult.readonly_verified ? "somente leitura verificado" : "somente leitura"}
                 </p>
               )}
             </div>

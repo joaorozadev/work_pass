@@ -55,6 +55,11 @@ def _programathor_candidate_paths(search_terms: list[str]) -> list[str]:
     return paths
 
 
+_PROGRAMATHOR_LOCATION_RE = re.compile(
+    r"\b(?:remoto|hibrido|presencial|brasil)\b|(?:^|[\s,/\-])(?:sp|rj|mg)\b"
+)
+
+
 def parse_programathor_listing(html_text: str) -> list[dict[str, str]]:
     """Extrai metadados basicos dos cards de listagem do Programathor."""
     soup = BeautifulSoup(html_text, "html.parser")
@@ -81,20 +86,7 @@ def parse_programathor_listing(html_text: str) -> list[dict[str, str]]:
             lower = strip_accents_lower(text)
             if idx == 0 and len(text) <= 90 and "salario" not in lower:
                 company = text
-            elif any(
-                hint in lower
-                for hint in (
-                    "remoto",
-                    "hibrido",
-                    "presencial",
-                    "/sp",
-                    "/rj",
-                    "brasil",
-                    "sp",
-                    "rj",
-                    "mg",
-                )
-            ):
+            elif _PROGRAMATHOR_LOCATION_RE.search(lower):
                 location = text
 
         snippet = clean_html_text(cell.get_text(" ", strip=True))
@@ -134,17 +126,26 @@ async def collect_programathor_jobs(
 
     async with build_httpx_client(transport=transport) as client:
         candidate_cards: list[dict[str, str]] = []
+        path_errors: list[Exception] = []
         for path in _programathor_candidate_paths(search_terms):
             if len(candidate_cards) >= limit * max(1, len(search_terms)):
                 break
-            resp = await client.get(urljoin(PROGRAMATHOR_BASE, path))
-            if resp.status_code == 404:
+            try:
+                resp = await client.get(urljoin(PROGRAMATHOR_BASE, path))
+                if resp.status_code == 404:
+                    continue
+                resp.raise_for_status()
+                cards = await asyncio.to_thread(parse_programathor_listing, resp.text)
+            except httpx.HTTPError as exc:
+                path_errors.append(exc)
                 continue
-            resp.raise_for_status()
-            for card in parse_programathor_listing(resp.text):
+            for card in cards:
                 if card["url"] not in seen_urls:
                     seen_urls.add(card["url"])
                     candidate_cards.append(card)
+
+        if not candidate_cards and path_errors:
+            raise path_errors[0]
 
         async def _hydrate(card: dict[str, str]) -> CollectedJob:
             async with semaphore:
@@ -152,7 +153,9 @@ async def collect_programathor_jobs(
                 try:
                     detail_resp = await client.get(card["url"])
                     if detail_resp.status_code == 200:
-                        description = parse_programathor_detail(detail_resp.text, card["snippet"])
+                        description = await asyncio.to_thread(
+                            parse_programathor_detail, detail_resp.text, card["snippet"]
+                        )
                 except httpx.HTTPError:
                     pass
 
@@ -240,17 +243,25 @@ async def collect_vagas_com_jobs(
 
     async with build_httpx_client(transport=transport) as client:
         candidate_cards: list[dict[str, str]] = []
+        term_errors: list[Exception] = []
         for term in search_terms:
             slug = slugify_search_term(term)
-            resp = await client.get(f"{VAGAS_BASE}/vagas-de-{slug}")
-            if resp.status_code == 404:
+            try:
+                resp = await client.get(f"{VAGAS_BASE}/vagas-de-{slug}")
+                if resp.status_code == 404:
+                    continue
+                resp.raise_for_status()
+                cards = await asyncio.to_thread(parse_vagas_listing, resp.text)
+            except httpx.HTTPError as exc:
+                term_errors.append(exc)
                 continue
-            resp.raise_for_status()
-            cards = parse_vagas_listing(resp.text)
             for card in cards[:limit]:
                 if card["url"] not in seen_urls:
                     seen_urls.add(card["url"])
                     candidate_cards.append(card)
+
+        if not candidate_cards and term_errors:
+            raise term_errors[0]
 
         async def _hydrate(card: dict[str, str]) -> CollectedJob:
             async with semaphore:
@@ -258,7 +269,9 @@ async def collect_vagas_com_jobs(
                 try:
                     detail_resp = await client.get(card["url"])
                     if detail_resp.status_code == 200:
-                        description = parse_vagas_detail(detail_resp.text, card["snippet"])
+                        description = await asyncio.to_thread(
+                            parse_vagas_detail, detail_resp.text, card["snippet"]
+                        )
                 except httpx.HTTPError:
                     pass
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, MessageSquare } from "lucide-react";
 
 interface MessagesTabPanelProps {
@@ -15,6 +15,15 @@ export function MessagesTabPanel({
   onChangeWhyCompanyAnswer,
 }: MessagesTabPanelProps) {
   const [copiedField, setCopiedField] = useState<"pitch" | "why" | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   async function handleCopy(field: "pitch" | "why", value: string) {
     if (!value.trim()) {
@@ -23,8 +32,12 @@ export function MessagesTabPanel({
     try {
       await navigator.clipboard.writeText(value);
       setCopiedField(field);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
         setCopiedField((prev) => (prev === field ? null : prev));
+        copyTimerRef.current = null;
       }, 2000);
     } catch {
       // Fallback silencioso caso permissoes de clipboard nao estejam ativas

@@ -6,15 +6,23 @@ import type {
 } from "../types/tailoredResume";
 import { API_V1_BASE_URL, requestJson } from "./api";
 
-export async function getLlmProvidersStatus(): Promise<LLMProvidersStatusResponse> {
-  return requestJson<LLMProvidersStatusResponse>(`${API_V1_BASE_URL}/tailor/providers-status`);
+export async function getLlmProvidersStatus(
+  signal?: AbortSignal,
+): Promise<LLMProvidersStatusResponse> {
+  return requestJson<LLMProvidersStatusResponse>(
+    `${API_V1_BASE_URL}/tailor/providers-status`,
+    { signal },
+  );
 }
 
-export async function listTailoredResumes(filters?: {
-  job_posting_id?: string | null;
-  application_id?: string | null;
-  limit?: number;
-}): Promise<TailoredResumeRead[]> {
+export async function listTailoredResumes(
+  filters?: {
+    job_posting_id?: string | null;
+    application_id?: string | null;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<TailoredResumeRead[]> {
   const params = new URLSearchParams();
   if (filters?.job_posting_id) {
     params.set("job_posting_id", filters.job_posting_id);
@@ -27,7 +35,7 @@ export async function listTailoredResumes(filters?: {
   }
   const query = params.toString();
   const suffix = query ? `?${query}` : "";
-  return requestJson<TailoredResumeRead[]>(`${API_V1_BASE_URL}/tailor${suffix}`);
+  return requestJson<TailoredResumeRead[]>(`${API_V1_BASE_URL}/tailor${suffix}`, { signal });
 }
 
 export async function generateTailoredResume(

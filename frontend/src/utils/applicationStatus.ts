@@ -68,6 +68,18 @@ export const KANBAN_COLUMNS: KanbanColumnConfig[] = [
   },
 ];
 
+export const ORDERED_APPLICATION_STATUSES: ApplicationStatus[] = [
+  "SAVED",
+  "TAILORING",
+  "APPLIED",
+  "SCREENING",
+  "TECHNICAL_TEST",
+  "INTERVIEW",
+  "OFFER",
+  "REJECTED",
+  "WITHDRAWN",
+];
+
 export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   SAVED: "Salvas",
   TAILORING: "Adaptando CV",

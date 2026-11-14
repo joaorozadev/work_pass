@@ -41,6 +41,7 @@ class TailoredContentSchema(BaseModel):
     highlighted_skills: list[str] = Field(default_factory=list)
     missing_skills_acknowledged: list[str] = Field(default_factory=list)
     anti_hallucination_warnings: list[str] = Field(default_factory=list)
+    target_language: Literal["pt-BR", "en"] = "pt-BR"
 
 
 class TailorGenerateRequest(BaseModel):

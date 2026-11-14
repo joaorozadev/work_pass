@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, CheckCircle2, Globe, Loader2, Play, X } from "lucide-react";
 import { collectJobs } from "../../services/jobs";
 import {
@@ -10,6 +10,7 @@ import {
   type WorkModel,
 } from "../../types/jobPosting";
 import type { MasterProfileRead } from "../../types/masterProfile";
+import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface CollectJobsModalProps {
   isOpen: boolean;
@@ -40,9 +41,12 @@ export function CollectJobsModal({
   const [isRunning, setIsRunning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [report, setReport] = useState<JobCollectReport | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) {
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!justOpened) {
       return;
     }
     const roles = profiles
@@ -52,6 +56,17 @@ export function CollectJobsModal({
       setTermsText(Array.from(new Set(roles)).slice(0, 4).join(", "));
     }
   }, [isOpen, profiles]);
+
+  const handleClose = useCallback(() => {
+    if (isRunning) {
+      return;
+    }
+    setReport(null);
+    setErrorMessage(null);
+    onClose();
+  }, [isRunning, onClose]);
+
+  useEscapeKey(isOpen && !isRunning, handleClose);
 
   if (!isOpen) {
     return null;
@@ -101,15 +116,6 @@ export function CollectJobsModal({
     }
   }
 
-  function handleClose() {
-    if (isRunning) {
-      return;
-    }
-    setReport(null);
-    setErrorMessage(null);
-    onClose();
-  }
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
@@ -146,10 +152,11 @@ export function CollectJobsModal({
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700">
+            <label htmlFor="collect-terms-input" className="block text-xs font-medium text-slate-700">
               Termos de busca (separados por vírgula, máx. 6)
             </label>
             <input
+              id="collect-terms-input"
               type="text"
               value={termsText}
               onChange={(e) => setTermsText(e.target.value)}
@@ -187,10 +194,11 @@ export function CollectJobsModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="collect-work-model" className="block text-xs font-medium text-slate-700">
                 Filtrar modalidade na coleta
               </label>
               <select
+                id="collect-work-model"
                 value={workModel}
                 onChange={(e) => setWorkModel(e.target.value as WorkModel | "")}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
@@ -203,10 +211,11 @@ export function CollectJobsModal({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700">
+              <label htmlFor="collect-results-per-source" className="block text-xs font-medium text-slate-700">
                 Vagas por termo / portal
               </label>
               <select
+                id="collect-results-per-source"
                 value={resultsPerSource}
                 onChange={(e) => setResultsPerSource(Number(e.target.value))}
                 className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"

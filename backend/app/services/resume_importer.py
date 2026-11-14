@@ -1,5 +1,6 @@
 """Importador deterministico (sem LLM) de curriculos PDF e DOCX."""
 
+import asyncio
 import io
 import re
 import unicodedata
@@ -211,6 +212,28 @@ def _strip_accents_lower(value: str) -> str:
     return re.sub(r"[^a-z0-9\s]", " ", without_accents.lower()).strip()
 
 
+def _build_tech_matchers() -> dict[str, tuple[tuple[str, str, re.Pattern[str] | None], ...]]:
+    compiled: dict[str, tuple[tuple[str, str, re.Pattern[str] | None], ...]] = {}
+    for bucket, candidates in TECH_BUCKETS.items():
+        entries: list[tuple[str, str, re.Pattern[str] | None]] = []
+        for skill in candidates:
+            needle = skill.lower()
+            if needle in {"c#", "r"}:
+                pattern = re.compile(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])")
+                entries.append((skill, "raw", pattern))
+            elif needle in {"ci/cd", "node.js", "next.js"}:
+                entries.append((skill, "substring", None))
+            else:
+                norm_needle = _strip_accents_lower(skill)
+                pattern = re.compile(rf"\b{re.escape(norm_needle)}\b")
+                entries.append((skill, "norm", pattern))
+        compiled[bucket] = tuple(entries)
+    return compiled
+
+
+_COMPILED_TECH_MATCHERS = _build_tech_matchers()
+
+
 def _extract_text_from_pdf(raw_bytes: bytes) -> str:
     try:
         with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
@@ -346,20 +369,16 @@ def _match_skills_from_text(text: str, extra_tokens: list[str] | None = None) ->
     raw_lower = f" {text.lower()} "
 
     matched: dict[str, list[str]] = {bucket: [] for bucket in TECH_BUCKETS}
-    for bucket, candidates in TECH_BUCKETS.items():
-        for skill in candidates:
-            needle = skill.lower()
-            if needle in {"c#", "r"}:
-                pattern = rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])"
-                if re.search(pattern, raw_lower):
+    for bucket, matchers in _COMPILED_TECH_MATCHERS.items():
+        for skill, mode, pattern in matchers:
+            if mode == "raw" and pattern is not None:
+                if pattern.search(raw_lower):
                     matched[bucket].append(skill)
-            elif needle in {"ci/cd", "node.js", "next.js"}:
-                if needle in raw_lower:
+            elif mode == "substring":
+                if skill.lower() in raw_lower:
                     matched[bucket].append(skill)
-            else:
-                norm_needle = _strip_accents_lower(skill)
-                if re.search(rf"\b{re.escape(norm_needle)}\b", lowered_text):
-                    matched[bucket].append(skill)
+            elif pattern is not None and pattern.search(lowered_text):
+                matched[bucket].append(skill)
 
     if extra_tokens:
         known_lower = {
@@ -583,7 +602,6 @@ def parse_resume_text(
     projects = _parse_projects(sections["projects"])
     certifications = _parse_certifications(sections["certifications"])
 
-    skills_text = "\n".join(sections["skills"]) if sections["skills"] else raw_text
     extra_skill_tokens: list[str] = []
     if sections["skills"]:
         for line in sections["skills"]:
@@ -595,7 +613,7 @@ def parse_resume_text(
                 if candidate and len(candidate.split()) <= 3:
                     extra_skill_tokens.append(candidate)
 
-    skills = _match_skills_from_text(f"{skills_text}\n{raw_text}", extra_skill_tokens)
+    skills = _match_skills_from_text(raw_text, extra_skill_tokens)
     if sections["languages_spoken"]:
         spoken = [
             BULLET_PREFIX_PATTERN.sub("", line).strip()
@@ -640,6 +658,19 @@ def parse_resume_text(
     )
 
 
+def _extract_and_parse_resume_sync(
+    raw_bytes: bytes,
+    *,
+    extension: str,
+    profile_name: str,
+) -> MasterProfileImportPreview:
+    if extension == ".pdf":
+        extracted_text = _extract_text_from_pdf(raw_bytes)
+    else:
+        extracted_text = _extract_text_from_docx(raw_bytes)
+    return parse_resume_text(extracted_text, profile_name=profile_name)
+
+
 async def import_resume_file(
     upload: UploadFile,
     profile_name: str = "Importado",
@@ -653,22 +684,38 @@ async def import_resume_file(
             detail="Formato nao suportado. Envie um curriculo em PDF (.pdf) ou Word (.docx).",
         )
 
-    raw_bytes = await upload.read()
+    max_bytes = settings.max_resume_upload_bytes
+    if upload.size is not None and upload.size > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="O arquivo excede o limite maximo de 5 MB.",
+        )
+
+    chunks: list[bytes] = []
+    total_size = 0
+    chunk_size = 64 * 1024
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="O arquivo excede o limite maximo de 5 MB.",
+            )
+        chunks.append(chunk)
+
+    raw_bytes = b"".join(chunks)
     if not raw_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="O arquivo enviado esta vazio.",
         )
 
-    if len(raw_bytes) > settings.max_resume_upload_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="O arquivo excede o limite maximo de 5 MB.",
-        )
-
-    if extension == ".pdf":
-        extracted_text = _extract_text_from_pdf(raw_bytes)
-    else:
-        extracted_text = _extract_text_from_docx(raw_bytes)
-
-    return parse_resume_text(extracted_text, profile_name=profile_name)
+    return await asyncio.to_thread(
+        _extract_and_parse_resume_sync,
+        raw_bytes,
+        extension=extension,
+        profile_name=profile_name,
+    )

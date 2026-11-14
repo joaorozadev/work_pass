@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.message
+import email.utils
 import json
 from typing import Any
 
@@ -15,7 +16,13 @@ from app.core.config import settings
 from app.models.application import Application
 from app.models.email_event import EmailEvent
 from app.models.enums import ApplicationStatus
-from app.services.imap_tracker import sync_imap_emails, test_imap_connection
+from app.services.imap_tracker import (
+    ParsedEmailMessage,
+    passes_local_privacy_filter,
+    reset_imap_discarded_cache,
+    sync_imap_emails,
+    test_imap_connection,
+)
 from app.services.llm_router import reset_llm_telemetry
 
 
@@ -213,15 +220,16 @@ async def test_imap_sync_enforces_readonly_privacy_filter_and_reconciles_kanban(
     events = list((await db_session.execute(select(EmailEvent))).scalars().all())
     assert len(events) == 2
 
-    # Segunda execucao deve ser 100% idempotente sem chamar a LLM novamente
+    # Segunda execucao deve ser 100% idempotente sem chamar LLM nem baixar UID 101 descartado
     report2 = await sync_imap_emails(
         db_session,
         imap_factory=fake_factory,
         llm_transport=transport,
     )
-    assert report2.already_processed_skipped == 2
-    assert report2.privacy_filtered_skipped == 1
+    assert report2.already_processed_skipped == 3
+    assert report2.privacy_filtered_skipped == 0
     assert report2.classified_count == 0
+    assert fake_servers[-1].fetch_commands == []
     assert len(llm_calls_subjects) == 2
 
 
@@ -244,3 +252,145 @@ async def test_email_api_status_events_and_test_connection_endpoints(
     events_resp = await api_client.get("/api/v1/emails/events")
     assert events_resp.status_code == 200
     assert events_resp.json() == []
+
+
+@pytest.mark.asyncio
+async def test_imap_privacy_short_company_false_positive_and_stage_non_regression(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reset_imap_discarded_cache()
+    monkeypatch.setattr(settings, "imap_host", "imap.gmail.com")
+    monkeypatch.setattr(settings, "imap_port", 993)
+    monkeypatch.setattr(settings, "imap_user", "candidato@example.com")
+    monkeypatch.setattr(settings, "imap_app_password", "senha-app-teste")
+    monkeypatch.setattr(settings, "gemini_api_key", "fake-gemini-key")
+
+    # 1. Empresa curta (<= 4 chars, ex: "vivo") nao pode aprovar fatura sem termo de recrutamento
+    unrelated_msg = ParsedEmailMessage(
+        message_uid="u-1",
+        sender_email="noreply@loja.com.br",
+        sender_name="Loja Digital",
+        sender_domain="loja.com.br",
+        subject="Sua compra foi aprovada",
+        received_at=email.utils.parsedate_to_datetime("Fri, 13 Nov 2026 10:00:00 +0000"),
+        body_text="Pagamento da fatura vivo no valor de R$ 120,00.",
+    )
+    allowed, _ = passes_local_privacy_filter(unrelated_msg, {"vivo"})
+    assert allowed is False
+
+    # Mas se o assunto mencionar entrevista, deve passar
+    interview_msg = ParsedEmailMessage(
+        message_uid="u-2",
+        sender_email="rh@vivo.com.br",
+        sender_name="RH Vivo",
+        sender_domain="vivo.com.br",
+        subject="Convite de entrevista na Vivo",
+        received_at=email.utils.parsedate_to_datetime("Fri, 13 Nov 2026 10:00:00 +0000"),
+        body_text="Detalhes da conversa.",
+    )
+    allowed_ok, _ = passes_local_privacy_filter(interview_msg, {"vivo"})
+    assert allowed_ok is True
+
+    # 2. Card ja em INTERVIEW nao regride para SCREENING; "false" string nao cria evento;
+    #    max_messages pos-filtro busca UID antigo nao visto quando recentes ja foram vistos.
+    app_row = Application(
+        company_name="Banco XP",
+        role_title="Backend Python",
+        platform="Gupy",
+        status=ApplicationStatus.INTERVIEW,
+        board_position=0,
+        status_history=[],
+    )
+    db_session.add(app_row)
+    await db_session.commit()
+
+    already_seen = EmailEvent(
+        application_id=app_row.id,
+        message_uid="imap.gmail.com:98765:202",
+        sender_email="no-reply@gupy.io",
+        subject="Confirmacao antiga",
+        received_at=email.utils.parsedate_to_datetime("Fri, 13 Nov 2026 09:00:00 +0000"),
+        snippet="Recebemos seu curriculo",
+        detected_status=ApplicationStatus.APPLIED,
+        confidence_score=0.9,
+        extracted_metadata={},
+    )
+    db_session.add(already_seen)
+    await db_session.commit()
+
+    raw_msgs = {
+        "200": _build_raw_rfc822(
+            sender="Recrutamento XP <no-reply@gupy.io>",
+            subject="Retorno de triagem - Banco XP",
+            body="Estamos avaliando seu perfil na triagem.",
+            message_id="<xp-200@gupy.io>",
+        ),
+        "201": _build_raw_rfc822(
+            sender="Newsletter <news@linkedin.com>",
+            subject="Dicas de carreira da semana",
+            body="Artigos recomendados para voce.",
+            message_id="<li-201@linkedin.com>",
+        ),
+        "202": _build_raw_rfc822(
+            sender="no-reply@gupy.io",
+            subject="Ja processado",
+            body="Ja visto antes.",
+            message_id="<xp-202@gupy.io>",
+        ),
+    }
+
+    fake_srv = _FakeImapServer(raw_msgs)
+
+    async def fake_sync_wrapper(session: AsyncSession, **_kwargs: Any) -> Any:
+        def _llm(request: httpx.Request) -> httpx.Response:
+            body_text = request.content.decode("utf-8")
+            if "Dicas de carreira" in body_text:
+                payload = {
+                    "is_recruitment_related": "false",
+                    "company_name": "LinkedIn",
+                    "role_title": "Newsletter",
+                    "detected_status": "APPLIED",
+                    "confidence_score": 0.95,
+                    "summary": "Newsletter",
+                }
+            else:
+                payload = {
+                    "is_recruitment_related": True,
+                    "company_name": "Banco XP",
+                    "role_title": "Backend Python",
+                    "detected_status": "SCREENING",
+                    "confidence_score": 0.9,
+                    "summary": "Triagem em andamento.",
+                }
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]},
+            )
+
+        return await sync_imap_emails(
+            session,
+            max_messages=2,
+            imap_factory=lambda _h, _p: fake_srv,
+            llm_transport=httpx.MockTransport(_llm),
+        )
+
+    monkeypatch.setattr("app.core.scheduler.sync_imap_emails", fake_sync_wrapper)
+
+    # Chama rota HTTP POST /api/v1/emails/sync
+    sync_resp = await api_client.post("/api/v1/emails/sync", json={"max_messages": 2})
+    assert sync_resp.status_code == 200
+    body = sync_resp.json()
+    # UID 202 foi pulado antes do slice max_messages=2, permitindo processar 200 e 201
+    assert body["already_processed_skipped"] == 1
+    assert body["classified_count"] == 1
+    assert body["privacy_filtered_skipped"] == 1  # UID 201 com is_recruitment_related="false"
+    assert body["applications_updated"] == 0  # INTERVIEW nao regride para SCREENING
+
+    await db_session.refresh(app_row)
+    assert app_row.status == ApplicationStatus.INTERVIEW
+
+    events_resp = await api_client.get("/api/v1/emails/events?limit=10")
+    assert events_resp.status_code == 200
+    assert len(events_resp.json()) == 2

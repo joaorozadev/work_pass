@@ -6,26 +6,18 @@ import type {
   ApplicationDetailRead,
   ApplicationStatus,
 } from "../../types/application";
-import { APPLICATION_STATUS_LABELS } from "../../utils/applicationStatus";
+import {
+  APPLICATION_STATUS_LABELS,
+  ORDERED_APPLICATION_STATUSES,
+} from "../../utils/applicationStatus";
 import { fromDateTimeLocalBRT } from "../../utils/date";
+import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface NewApplicationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreated: (created: ApplicationDetailRead) => void;
 }
-
-const ORDERED_STATUSES: ApplicationStatus[] = [
-  "SAVED",
-  "TAILORING",
-  "APPLIED",
-  "SCREENING",
-  "TECHNICAL_TEST",
-  "INTERVIEW",
-  "OFFER",
-  "REJECTED",
-  "WITHDRAWN",
-];
 
 export function NewApplicationModal({
   isOpen,
@@ -41,6 +33,8 @@ export function NewApplicationModal({
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEscapeKey(isOpen && !isSubmitting, onClose);
 
   if (!isOpen) {
     return null;
@@ -112,10 +106,11 @@ export function NewApplicationModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="new-app-company" className="mb-1 block text-xs font-medium text-slate-700">
                 Empresa *
               </label>
               <input
+                id="new-app-company"
                 type="text"
                 required
                 value={companyName}
@@ -126,10 +121,11 @@ export function NewApplicationModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="new-app-role" className="mb-1 block text-xs font-medium text-slate-700">
                 Cargo *
               </label>
               <input
+                id="new-app-role"
                 type="text"
                 required
                 value={roleTitle}
@@ -142,15 +138,16 @@ export function NewApplicationModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="new-app-status" className="mb-1 block text-xs font-medium text-slate-700">
                 Etapa inicial
               </label>
               <select
+                id="new-app-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as ApplicationStatus)}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
               >
-                {ORDERED_STATUSES.map((st) => (
+                {ORDERED_APPLICATION_STATUSES.map((st) => (
                   <option key={st} value={st}>
                     {APPLICATION_STATUS_LABELS[st]}
                   </option>
@@ -159,10 +156,11 @@ export function NewApplicationModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="new-app-platform" className="mb-1 block text-xs font-medium text-slate-700">
                 Portal / Origem
               </label>
               <input
+                id="new-app-platform"
                 type="text"
                 value={platform}
                 onChange={(e) => setPlatform(e.target.value)}
@@ -172,10 +170,11 @@ export function NewApplicationModal({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+              <label htmlFor="new-app-next-action" className="mb-1 block text-xs font-medium text-slate-700">
                 Próximo prazo (BRT)
               </label>
               <input
+                id="new-app-next-action"
                 type="datetime-local"
                 value={nextActionLocal}
                 onChange={(e) => setNextActionLocal(e.target.value)}
@@ -185,10 +184,11 @@ export function NewApplicationModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
+            <label htmlFor="new-app-url" className="mb-1 block text-xs font-medium text-slate-700">
               Link da vaga (opcional)
             </label>
             <input
+              id="new-app-url"
               type="url"
               value={jobUrl}
               onChange={(e) => setJobUrl(e.target.value)}
@@ -198,10 +198,11 @@ export function NewApplicationModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">
+            <label htmlFor="new-app-notes" className="mb-1 block text-xs font-medium text-slate-700">
               Anotações
             </label>
             <textarea
+              id="new-app-notes"
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}

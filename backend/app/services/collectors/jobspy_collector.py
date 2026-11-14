@@ -141,26 +141,38 @@ async def collect_jobspy_source(
     is_remote = True if work_model == WorkModel.REMOTE else False
     collected: list[CollectedJob] = []
     seen_urls: set[str] = set()
+    term_errors: list[Exception] = []
 
     for idx, term in enumerate(search_terms):
         if idx > 0:
             await asyncio.sleep(0.5)
 
-        df = await asyncio.to_thread(
-            scrape_jobs,
-            site_name=[site_name],
-            search_term=term,
-            location=normalized_loc,
-            country_indeed="Brazil",
-            is_remote=is_remote,
-            results_wanted=results_per_term,
-            fetch_description=True,
-            description_format="markdown",
-            verbose=0,
-        )
-        for job in dataframe_to_collected_jobs(df, fallback_source=source):
+        try:
+            df = await asyncio.to_thread(
+                scrape_jobs,
+                site_name=[site_name],
+                search_term=term,
+                location=normalized_loc,
+                country_indeed="Brazil",
+                is_remote=is_remote,
+                results_wanted=results_per_term,
+                fetch_description=True,
+                description_format="markdown",
+                verbose=0,
+            )
+            parsed_jobs = await asyncio.to_thread(
+                dataframe_to_collected_jobs, df, fallback_source=source
+            )
+        except Exception as exc:
+            term_errors.append(exc)
+            continue
+
+        for job in parsed_jobs:
             if job.url not in seen_urls:
                 seen_urls.add(job.url)
                 collected.append(job)
+
+    if not collected and term_errors:
+        raise term_errors[0]
 
     return collected

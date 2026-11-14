@@ -84,8 +84,9 @@ export function ProjectsAndCertificationsEditor({
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Nome *</label>
+                  <label htmlFor={`proj-name-${idx}`} className="block text-xs font-medium text-slate-700">Nome *</label>
                   <input
+                    id={`proj-name-${idx}`}
                     type="text"
                     required
                     value={proj.name}
@@ -94,8 +95,9 @@ export function ProjectsAndCertificationsEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">URL / Repositório</label>
+                  <label htmlFor={`proj-url-${idx}`} className="block text-xs font-medium text-slate-700">URL / Repositório</label>
                   <input
+                    id={`proj-url-${idx}`}
                     type="text"
                     value={proj.url ?? ""}
                     onChange={(e) => updateProject(idx, { url: e.target.value || null })}
@@ -104,8 +106,9 @@ export function ProjectsAndCertificationsEditor({
                   />
                 </div>
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700">Descrição</label>
+                  <label htmlFor={`proj-desc-${idx}`} className="block text-xs font-medium text-slate-700">Descrição</label>
                   <textarea
+                    id={`proj-desc-${idx}`}
                     rows={2}
                     value={proj.description}
                     onChange={(e) => updateProject(idx, { description: e.target.value })}
@@ -174,8 +177,9 @@ export function ProjectsAndCertificationsEditor({
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Nome *</label>
+                  <label htmlFor={`cert-name-${idx}`} className="block text-xs font-medium text-slate-700">Nome *</label>
                   <input
+                    id={`cert-name-${idx}`}
                     type="text"
                     required
                     value={cert.name}
@@ -184,8 +188,9 @@ export function ProjectsAndCertificationsEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Emissor</label>
+                  <label htmlFor={`cert-issuer-${idx}`} className="block text-xs font-medium text-slate-700">Emissor</label>
                   <input
+                    id={`cert-issuer-${idx}`}
                     type="text"
                     value={cert.issuer}
                     onChange={(e) => updateCert(idx, { issuer: e.target.value })}
@@ -194,8 +199,9 @@ export function ProjectsAndCertificationsEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Data</label>
+                  <label htmlFor={`cert-date-${idx}`} className="block text-xs font-medium text-slate-700">Data</label>
                   <input
+                    id={`cert-date-${idx}`}
                     type="text"
                     value={cert.issue_date ?? ""}
                     onChange={(e) => updateCert(idx, { issue_date: e.target.value || null })}
@@ -204,8 +210,9 @@ export function ProjectsAndCertificationsEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700">Link da Credencial</label>
+                  <label htmlFor={`cert-url-${idx}`} className="block text-xs font-medium text-slate-700">Link da Credencial</label>
                   <input
+                    id={`cert-url-${idx}`}
                     type="text"
                     value={cert.credential_url ?? ""}
                     onChange={(e) =>
