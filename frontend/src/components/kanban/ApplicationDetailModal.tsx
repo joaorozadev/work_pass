@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   AlertCircle,
   CalendarClock,
@@ -9,6 +9,7 @@ import {
   History,
   Loader2,
   Mail,
+  MessageSquareQuote,
   Save,
   Sparkles,
   Trash2,
@@ -24,7 +25,9 @@ import { getTailoredDownloadUrl } from "../../services/tailor";
 import type {
   ApplicationDetailRead,
   ApplicationStatus,
+  InterviewPrepRead,
 } from "../../types/application";
+import type { MasterProfileRead } from "../../types/masterProfile";
 import {
   APPLICATION_STATUS_LABELS,
   ORDERED_APPLICATION_STATUSES,
@@ -37,9 +40,13 @@ import {
 } from "../../utils/date";
 import { isSafeHttpUrl } from "../../utils/url";
 import { useEscapeKey } from "../../utils/useEscapeKey";
+import { InterviewPrepPanel } from "./InterviewPrepPanel";
+
+type DetailModalTab = "details" | "interview-prep";
 
 interface ApplicationDetailModalProps {
   applicationId: string | null;
+  profiles?: MasterProfileRead[];
   onClose: () => void;
   onUpdated: () => void;
   onDeleted: () => void;
@@ -56,12 +63,14 @@ const SOURCE_LABELS: Record<string, string> = {
 
 export function ApplicationDetailModal({
   applicationId,
+  profiles = [],
   onClose,
   onUpdated,
   onDeleted,
   onOpenStudio,
 }: ApplicationDetailModalProps) {
   const [detail, setDetail] = useState<ApplicationDetailRead | null>(null);
+  const [activeTab, setActiveTab] = useState<DetailModalTab>("details");
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -72,12 +81,17 @@ export function ApplicationDetailModal({
   const [companyName, setCompanyName] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
   const [status, setStatus] = useState<ApplicationStatus>("SAVED");
+  const [masterProfileId, setMasterProfileId] = useState("");
   const [platform, setPlatform] = useState("");
   const [jobUrl, setJobUrl] = useState("");
   const [nextActionLocal, setNextActionLocal] = useState("");
   const [notes, setNotes] = useState("");
 
+  const detailsTabRef = useRef<HTMLButtonElement | null>(null);
+  const prepTabRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
+    setActiveTab("details");
     if (!applicationId) {
       setDetail(null);
       return;
@@ -98,6 +112,7 @@ export function ApplicationDetailModal({
         setCompanyName(data.company_name);
         setRoleTitle(data.role_title);
         setStatus(data.status);
+        setMasterProfileId(data.master_profile_id ?? "");
         setPlatform(data.platform ?? "");
         setJobUrl(data.job_url ?? "");
         setNextActionLocal(toDateTimeLocalBRT(data.next_action_date));
@@ -128,6 +143,40 @@ export function ApplicationDetailModal({
     return null;
   }
 
+  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (
+      event.key !== "ArrowLeft" &&
+      event.key !== "ArrowRight" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (event.key === "Home") {
+      setActiveTab("details");
+      detailsTabRef.current?.focus();
+      return;
+    }
+    if (event.key === "End") {
+      setActiveTab("interview-prep");
+      prepTabRef.current?.focus();
+      return;
+    }
+    const nextTab: DetailModalTab =
+      activeTab === "details" ? "interview-prep" : "details";
+    setActiveTab(nextTab);
+    if (nextTab === "details") {
+      detailsTabRef.current?.focus();
+    } else {
+      prepTabRef.current?.focus();
+    }
+  }
+
+  function handlePrepUpdated(nextPrep: InterviewPrepRead) {
+    setDetail((prev) => (prev ? { ...prev, interview_prep: nextPrep } : prev));
+  }
+
   async function handleSave() {
     if (!detail) {
       return;
@@ -140,12 +189,14 @@ export function ApplicationDetailModal({
         company_name: companyName.trim() || detail.company_name,
         role_title: roleTitle.trim() || detail.role_title,
         status,
+        master_profile_id: masterProfileId || null,
         platform: platform.trim() || null,
         job_url: jobUrl.trim() || null,
         next_action_date: nextActionLocal ? fromDateTimeLocalBRT(nextActionLocal) : null,
         notes: notes.trim() || null,
       });
       setDetail(updated);
+      setMasterProfileId(updated.master_profile_id ?? "");
       setSavedNotice("Alterações salvas no Kanban.");
       onUpdated();
     } catch (err: unknown) {
@@ -202,6 +253,58 @@ export function ApplicationDetailModal({
           </button>
         </div>
 
+        {detail && !isLoading && (
+          <div
+            role="tablist"
+            aria-label="Seções da candidatura"
+            onKeyDown={handleTabKeyDown}
+            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-6 pt-2"
+          >
+            <button
+              ref={detailsTabRef}
+              id="tab-details"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "details"}
+              aria-controls="panel-details"
+              tabIndex={activeTab === "details" ? 0 : -1}
+              onClick={() => setActiveTab("details")}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
+                activeTab === "details"
+                  ? "border-slate-900 text-slate-900"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Detalhes e Histórico</span>
+            </button>
+
+            <button
+              ref={prepTabRef}
+              id="tab-interview-prep"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "interview-prep"}
+              aria-controls="panel-interview-prep"
+              tabIndex={activeTab === "interview-prep" ? 0 : -1}
+              onClick={() => setActiveTab("interview-prep")}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition ${
+                activeTab === "interview-prep"
+                  ? "border-slate-900 text-slate-900"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <MessageSquareQuote className="h-3.5 w-3.5" />
+              <span>Preparação para Entrevista</span>
+              {detail.interview_prep && (
+                <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  Pronto
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
           {error && (
             <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
@@ -222,8 +325,29 @@ export function ApplicationDetailModal({
               <Loader2 className="mr-2 h-5 w-5 animate-spin" />
               <span>Carregando informações da candidatura...</span>
             </div>
+          ) : activeTab === "interview-prep" ? (
+            <div
+              role="tabpanel"
+              id="panel-interview-prep"
+              aria-labelledby="tab-interview-prep"
+            >
+              <InterviewPrepPanel
+                applicationId={detail.id}
+                companyName={detail.company_name}
+                roleTitle={detail.role_title}
+                linkedProfileId={masterProfileId || detail.master_profile_id || null}
+                profiles={profiles}
+                initialPrep={detail.interview_prep ?? null}
+                onPrepUpdated={handlePrepUpdated}
+              />
+            </div>
           ) : (
-            <>
+            <div
+              role="tabpanel"
+              id="panel-details"
+              aria-labelledby="tab-details"
+              className="space-y-6"
+            >
               <section className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
@@ -252,7 +376,33 @@ export function ApplicationDetailModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label htmlFor="app-detail-profile" className="mb-1 block text-xs font-medium text-slate-700">
+                      Perfil / Candidato vinculado
+                    </label>
+                    <select
+                      id="app-detail-profile"
+                      value={masterProfileId}
+                      onChange={(e) => setMasterProfileId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+                    >
+                      <option value="">Sem perfil vinculado</option>
+                      {masterProfileId &&
+                        !profiles.some((p) => p.id === masterProfileId) && (
+                          <option value={masterProfileId}>
+                            {detail.master_profile_name ?? "Perfil vinculado"}
+                          </option>
+                        )}
+                      {profiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.profile_name}
+                          {profile.is_default ? " (Padrão)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div>
                     <label htmlFor="app-detail-status" className="mb-1 block text-xs font-medium text-slate-700">
                       Etapa atual
@@ -527,7 +677,7 @@ export function ApplicationDetailModal({
                   ))}
                 </div>
               </section>
-            </>
+            </div>
           )}
         </div>
 

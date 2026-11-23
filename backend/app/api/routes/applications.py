@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
@@ -16,9 +16,11 @@ from app.schemas.application import (
     ApplicationDetailRead,
     ApplicationMoveRequest,
     ApplicationUpdate,
+    InterviewPrepGenerateRequest,
+    InterviewPrepRead,
     KanbanBoardResponse,
 )
-from app.services import application_service
+from app.services import application_service, interview_prep_service
 
 router = APIRouter(prefix="/applications", tags=["Painel Kanban"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
@@ -33,12 +35,52 @@ async def list_applications(
     session: DbSession,
     status_filter: Annotated[ApplicationStatus | None, Query(alias="status")] = None,
     search: Annotated[str | None, Query(max_length=120)] = None,
+    master_profile_id: Annotated[uuid.UUID | None, Query()] = None,
+    platform: Annotated[str | None, Query(max_length=100)] = None,
+    has_deadline: Annotated[bool | None, Query()] = None,
+    has_resume: Annotated[bool | None, Query()] = None,
 ) -> KanbanBoardResponse:
     """Retorna cards resumidos do Kanban com contagem de curriculos e e-mails."""
     return await application_service.list_kanban_applications(
         session,
         status_filter=status_filter,
         search=search,
+        master_profile_id=master_profile_id,
+        platform=platform,
+        has_deadline=has_deadline,
+        has_resume=has_resume,
+    )
+
+
+@router.get(
+    "/export.csv",
+    summary="Exporta candidaturas do Kanban filtradas em CSV (UTF-8 BOM)",
+)
+async def export_applications_csv(
+    session: DbSession,
+    status_filter: Annotated[ApplicationStatus | None, Query(alias="status")] = None,
+    search: Annotated[str | None, Query(max_length=120)] = None,
+    master_profile_id: Annotated[uuid.UUID | None, Query()] = None,
+    platform: Annotated[str | None, Query(max_length=100)] = None,
+    has_deadline: Annotated[bool | None, Query()] = None,
+    has_resume: Annotated[bool | None, Query()] = None,
+) -> Response:
+    """Gera CSV com BOM e delimitador ';' compativel com Excel PT-BR."""
+    csv_bytes = await application_service.export_applications_csv(
+        session,
+        status_filter=status_filter,
+        search=search,
+        master_profile_id=master_profile_id,
+        platform=platform,
+        has_deadline=has_deadline,
+        has_resume=has_resume,
+    )
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="workpass-candidaturas.csv"',
+        },
     )
 
 
@@ -95,6 +137,37 @@ async def move_application(
 ) -> ApplicationCardRead:
     """Reindexa board_position na coluna alvo e registra historico de transicao."""
     return await application_service.move_application(session, application_id, payload)
+
+
+@router.post(
+    "/{application_id}/interview-prep",
+    response_model=InterviewPrepRead,
+    summary="Gera e salva roteiro de preparacao para entrevista ancorado no Perfil Mestre",
+)
+async def generate_interview_prep(
+    application_id: uuid.UUID,
+    session: DbSession,
+    payload: InterviewPrepGenerateRequest | None = None,
+) -> InterviewPrepRead:
+    """Usa IA gratuita com grounding factual para gerar perguntas e roteiros STAR."""
+    return await interview_prep_service.generate_interview_prep(
+        session,
+        application_id,
+        payload,
+    )
+
+
+@router.get(
+    "/{application_id}/interview-prep",
+    response_model=InterviewPrepRead,
+    summary="Retorna o roteiro de preparacao para entrevista salvo na candidatura",
+)
+async def get_interview_prep(
+    application_id: uuid.UUID,
+    session: DbSession,
+) -> InterviewPrepRead:
+    """Consulta instantanea do roteiro persistido em application.interview_prep."""
+    return await interview_prep_service.get_interview_prep(session, application_id)
 
 
 @router.delete(

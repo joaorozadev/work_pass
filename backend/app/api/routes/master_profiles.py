@@ -3,12 +3,14 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
 from app.schemas.master_profile import (
+    MasterProfileBackupBundle,
     MasterProfileCreate,
+    MasterProfileImportJsonResult,
     MasterProfileImportPreview,
     MasterProfileRead,
     MasterProfileUpdate,
@@ -33,6 +35,34 @@ async def list_profiles(session: DbSession) -> list[MasterProfileRead]:
     """Lista todos os Perfis Mestres cadastrados."""
     profiles = await master_profile_service.list_master_profiles(session)
     return [MasterProfileRead.model_validate(profile) for profile in profiles]
+
+
+@router.get("/export.json", response_model=MasterProfileBackupBundle)
+async def export_profiles_json(
+    response: Response,
+    session: DbSession,
+    profile_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> MasterProfileBackupBundle:
+    """Exporta um Perfil Mestre especifico ou todos os perfis em JSON de backup."""
+    response.headers["Content-Disposition"] = (
+        'attachment; filename="workpass-perfis-backup.json"'
+    )
+    return await master_profile_service.export_master_profiles_bundle(
+        session, profile_id=profile_id
+    )
+
+
+@router.post(
+    "/import-json",
+    response_model=MasterProfileImportJsonResult,
+    status_code=status.HTTP_201_CREATED,
+)
+async def import_profiles_json(
+    payload: MasterProfileBackupBundle,
+    session: DbSession,
+) -> MasterProfileImportJsonResult:
+    """Importa Perfis Mestres a partir de backup JSON local com resolucao de conflitos."""
+    return await master_profile_service.import_master_profiles_bundle(session, payload)
 
 
 @router.get("/{profile_id}", response_model=MasterProfileRead)

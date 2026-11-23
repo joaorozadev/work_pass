@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus, Star, Trash2, Upload } from "lucide-react";
+import { useRef, useState, type ChangeEvent } from "react";
+import { Download, FileUp, Plus, Star, Trash2, Upload } from "lucide-react";
 import type { MasterProfileRead } from "../../types/masterProfile";
 
 interface ProfileSelectorBarProps {
@@ -10,6 +10,8 @@ interface ProfileSelectorBarProps {
   onSelectProfile: (profile: MasterProfileRead) => void;
   onStartNewProfile: () => void;
   onOpenImportModal: () => void;
+  onExportBackupJson: () => void;
+  onImportBackupJson: (file: File) => void;
   onSetDefault: (profileId: string) => void;
   onDeleteProfile: (profileId: string) => void;
 }
@@ -22,12 +24,24 @@ export function ProfileSelectorBar({
   onSelectProfile,
   onStartNewProfile,
   onOpenImportModal,
+  onExportBackupJson,
+  onImportBackupJson,
   onSetDefault,
   onDeleteProfile,
 }: ProfileSelectorBarProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedProfile = profiles.find((item) => item.id === selectedProfileId) ?? null;
+
+  function handleBackupFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) {
+      setConfirmDeleteId(null);
+      onImportBackupJson(file);
+    }
+  }
 
   return (
     <div className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -77,6 +91,40 @@ export function ProfileSelectorBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            aria-label="Selecionar arquivo JSON de backup de perfis"
+            onChange={handleBackupFileChange}
+          />
+
+          <button
+            type="button"
+            disabled={isBusy || profiles.length === 0}
+            onClick={() => {
+              setConfirmDeleteId(null);
+              onExportBackupJson();
+            }}
+            title="Baixar cópia de segurança de todos os perfis em arquivo JSON"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Download className="h-4 w-4" />
+            <span>Exportar Backup (JSON)</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => backupInputRef.current?.click()}
+            title="Restaurar perfis a partir de um arquivo JSON exportado pelo WorkPass"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <FileUp className="h-4 w-4" />
+            <span>Importar Backup (JSON)</span>
+          </button>
+
           <button
             type="button"
             disabled={isBusy}
@@ -111,14 +159,14 @@ export function ProfileSelectorBar({
             {selectedProfile.is_default ? (
               <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
                 <Star className="h-3.5 w-3.5 fill-emerald-600 text-emerald-600" />
-                <span>Perfil padrão ativo para cálculo ATS</span>
+                <span>Perfil padrão ativo para avaliação automática</span>
               </span>
             ) : (
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => onSetDefault(selectedProfile.id)}
-                className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-slate-900 underline"
+                className="inline-flex items-center gap-1 font-medium text-slate-700 underline hover:text-slate-900"
               >
                 <Star className="h-3.5 w-3.5" />
                 <span>Definir como padrão</span>
@@ -129,7 +177,7 @@ export function ProfileSelectorBar({
           <div>
             {confirmDeleteId === selectedProfile.id ? (
               <div className="flex items-center gap-2">
-                <span className="text-red-700 font-medium">
+                <span className="font-medium text-red-700">
                   Confirmar exclusão de "{selectedProfile.profile_name}"?
                 </span>
                 <button

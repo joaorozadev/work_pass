@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
+  ListOrdered,
   Loader2,
   Mail,
   MailCheck,
@@ -51,6 +56,10 @@ const PROVIDER_NAMES: Record<string, string> = {
   ollama: "Ollama Local",
 };
 
+const DEFAULT_GEMINI_MODELS =
+  "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3-flash-preview,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite";
+const DEFAULT_GROQ_MODELS = "qwen/qwen3.8-27b,openai/gpt-oss-120b,llama-3.3-70b-versatile";
+
 const IMAP_PRESETS = [
   {
     id: "gmail",
@@ -85,15 +94,16 @@ export function SettingsPage() {
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [clearGeminiKey, setClearGeminiKey] = useState(false);
-  const [geminiModel, setGeminiModel] = useState("gemini-2.5-flash");
+  const [geminiModel, setGeminiModel] = useState(DEFAULT_GEMINI_MODELS);
 
   const [groqKeyInput, setGroqKeyInput] = useState("");
   const [showGroqKey, setShowGroqKey] = useState(false);
   const [clearGroqKey, setClearGroqKey] = useState(false);
-  const [groqModel, setGroqModel] = useState("llama-3.3-70b-versatile");
+  const [groqModel, setGroqModel] = useState(DEFAULT_GROQ_MODELS);
 
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState("http://localhost:11434");
-  const [ollamaModel, setOllamaModel] = useState("qwen2.5:7b");
+  const [ollamaModel, setOllamaModel] = useState("llama3.1:8b");
+  const [llmPriorityOrder, setLlmPriorityOrder] = useState("performance");
 
   // Campos IMAP
   const [imapEnabled, setImapEnabled] = useState(false);
@@ -123,6 +133,9 @@ export function SettingsPage() {
   const [testResult, setTestResult] = useState<EmailTestConnectionResponse | null>(null);
   const [syncReport, setSyncReport] = useState<EmailSyncReport | null>(null);
   const [feedback, setFeedback] = useState<FeedbackMessage | null>(null);
+  const [showGeminiGuide, setShowGeminiGuide] = useState(false);
+  const [showGroqGuide, setShowGroqGuide] = useState(false);
+  const [showAppPasswordGuide, setShowAppPasswordGuide] = useState(false);
 
   const isMountedRef = useRef(true);
 
@@ -132,6 +145,7 @@ export function SettingsPage() {
     setGroqModel(data.groq_model);
     setOllamaBaseUrl(data.ollama_base_url);
     setOllamaModel(data.ollama_model);
+    setLlmPriorityOrder(data.llm_priority_order || "performance");
     setGeminiKeyInput("");
     setGroqKeyInput("");
     setClearGeminiKey(false);
@@ -208,10 +222,11 @@ export function SettingsPage() {
     const parsedScrapeHours = Number.parseInt(scrapeSyncIntervalHours, 10);
 
     const payload: AppSettingsUpdate = {
-      gemini_model: geminiModel.trim() || "gemini-2.5-flash",
-      groq_model: groqModel.trim() || "llama-3.3-70b-versatile",
+      gemini_model: geminiModel.trim() || DEFAULT_GEMINI_MODELS,
+      groq_model: groqModel.trim() || DEFAULT_GROQ_MODELS,
       ollama_base_url: ollamaBaseUrl.trim() || "http://localhost:11434",
-      ollama_model: ollamaModel.trim() || "qwen2.5:7b",
+      ollama_model: ollamaModel.trim() || "llama3.1:8b",
+      llm_priority_order: llmPriorityOrder.trim() || "performance",
       imap_enabled: imapEnabled,
       imap_host: imapHost.trim() || "imap.gmail.com",
       imap_port: Number.isNaN(parsedImapPort) ? 993 : parsedImapPort,
@@ -274,7 +289,7 @@ export function SettingsPage() {
     } catch (err: unknown) {
       setFeedback({
         kind: "error",
-        text: err instanceof Error ? err.message : "Erro ao verificar provedores LLM.",
+        text: err instanceof Error ? err.message : "Erro ao verificar provedores de IA.",
       });
     } finally {
       setIsCheckingLlm(false);
@@ -373,17 +388,17 @@ export function SettingsPage() {
         </button>
       </div>
 
-      {/* Seção 1: Motor de IA Custo Zero */}
+      {/* Seção 1: Motor de IA Gratuito */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Cpu className="h-4 w-4 text-slate-700" />
-              <span>Motor de IA Custo Zero (Gemini Free → Groq Free → Ollama Local)</span>
+              <span>Motor de IA Gratuito (Gemini, Groq e Ollama Local)</span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Ordem automática de fallback com zero custos de API: se um provedor atingir cota (429)
-              ou timeout, o roteador aciona o próximo automaticamente.
+              Ordem automática de alternância sem custos: se um provedor atingir o limite diário ou
+              ficar indisponível, o sistema aciona o próximo automaticamente.
             </p>
           </div>
           <button
@@ -465,7 +480,7 @@ export function SettingsPage() {
                 htmlFor="settings-gemini-key"
                 className="mb-1 block text-[11px] font-medium text-slate-700"
               >
-                GEMINI_API_KEY
+                Chave de API do Gemini
               </label>
               <div className="flex gap-1.5">
                 <div className="relative flex-1">
@@ -516,15 +531,70 @@ export function SettingsPage() {
                 htmlFor="settings-gemini-model"
                 className="mb-1 block text-[11px] font-medium text-slate-700"
               >
-                Modelo Gemini
+                Modelos Gemini (separados por vírgula)
               </label>
               <input
                 id="settings-gemini-model"
                 type="text"
+                maxLength={500}
                 value={geminiModel}
                 onChange={(event) => setGeminiModel(event.target.value)}
+                placeholder={DEFAULT_GEMINI_MODELS}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
               />
+              <p className="mt-1 text-[10px] text-slate-500">
+                Cada modelo possui cota diária independente no Google AI Studio.
+              </p>
+            </div>
+
+            {/* Passo a passo rápido: Gemini */}
+            <div className="rounded-lg border border-slate-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={showGeminiGuide}
+                onClick={() => setShowGeminiGuide((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5 text-slate-600" />
+                  <span>Passo a passo rápido: chave gratuita Gemini</span>
+                </span>
+                {showGeminiGuide ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                )}
+              </button>
+              {showGeminiGuide && (
+                <div className="space-y-2 border-t border-slate-100 px-3 py-2.5 text-[11px] leading-relaxed text-slate-600">
+                  <ol className="list-decimal space-y-1.5 pl-4">
+                    <li>
+                      Acesse{" "}
+                      <a
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-0.5 font-semibold text-slate-900 underline"
+                      >
+                        <span>Google AI Studio</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>{" "}
+                      e entre com sua conta Google comum.
+                    </li>
+                    <li>
+                      Clique em <strong>Create API key</strong> e escolha criar em um novo projeto
+                      gratuito.
+                    </li>
+                    <li>
+                      Copie o código gerado (começa com <code className="font-mono">AIza...</code>),
+                      cole no campo acima e clique em <strong>Salvar Configurações</strong>.
+                    </li>
+                  </ol>
+                  <p className="rounded bg-slate-50 px-2 py-1 text-[10px] text-slate-600">
+                    Não exige cartão de crédito no plano gratuito para uso pessoal.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -551,7 +621,7 @@ export function SettingsPage() {
                 htmlFor="settings-groq-key"
                 className="mb-1 block text-[11px] font-medium text-slate-700"
               >
-                GROQ_API_KEY
+                Chave de API da Groq
               </label>
               <div className="flex gap-1.5">
                 <div className="relative flex-1">
@@ -602,15 +672,70 @@ export function SettingsPage() {
                 htmlFor="settings-groq-model"
                 className="mb-1 block text-[11px] font-medium text-slate-700"
               >
-                Modelo Groq
+                Modelos Groq (separados por vírgula)
               </label>
               <input
                 id="settings-groq-model"
                 type="text"
+                maxLength={500}
                 value={groqModel}
                 onChange={(event) => setGroqModel(event.target.value)}
+                placeholder={DEFAULT_GROQ_MODELS}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
               />
+              <p className="mt-1 text-[10px] text-slate-500">
+                Ordem sugerida: qwen/qwen3.8-27b, openai/gpt-oss-120b, llama-3.3-70b-versatile.
+              </p>
+            </div>
+
+            {/* Passo a passo rápido: Groq */}
+            <div className="rounded-lg border border-slate-200 bg-white">
+              <button
+                type="button"
+                aria-expanded={showGroqGuide}
+                onClick={() => setShowGroqGuide((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5 text-slate-600" />
+                  <span>Passo a passo rápido: chave gratuita Groq</span>
+                </span>
+                {showGroqGuide ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                )}
+              </button>
+              {showGroqGuide && (
+                <div className="space-y-2 border-t border-slate-100 px-3 py-2.5 text-[11px] leading-relaxed text-slate-600">
+                  <ol className="list-decimal space-y-1.5 pl-4">
+                    <li>
+                      Acesse{" "}
+                      <a
+                        href="https://console.groq.com/keys"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-0.5 font-semibold text-slate-900 underline"
+                      >
+                        <span>Groq Console</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>{" "}
+                      e entre gratuitamente (pode usar sua conta Google ou GitHub).
+                    </li>
+                    <li>
+                      Clique em <strong>Create API Key</strong>, dê um nome como{" "}
+                      <code className="font-mono">WorkPass</code> e confirme.
+                    </li>
+                    <li>
+                      Copie a chave gerada (começa com <code className="font-mono">gsk_...</code>),
+                      cole no campo acima e clique em <strong>Salvar Configurações</strong>.
+                    </li>
+                  </ol>
+                  <p className="rounded bg-slate-50 px-2 py-1 text-[10px] text-slate-600">
+                    Funciona em conjunto com o Gemini para manter respostas rápidas e sem custo.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -655,25 +780,95 @@ export function SettingsPage() {
                 type="text"
                 value={ollamaModel}
                 onChange={(event) => setOllamaModel(event.target.value)}
-                placeholder="qwen2.5:7b"
+                placeholder="llama3.1:8b"
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
               />
             </div>
+
+            <p className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+              Opcional: use apenas se quiser rodar modelos 100% offline no próprio computador via
+              Ollama.
+            </p>
           </div>
+        </div>
+
+        {/* Ordem de prioridade entre provedores e modelos */}
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="settings-llm-priority"
+              className="flex items-center gap-1.5 text-xs font-semibold text-slate-800"
+            >
+              <ListOrdered className="h-3.5 w-3.5 text-slate-600" />
+              <span>Ordem de Prioridade dos Modelos de IA</span>
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLlmPriorityOrder("performance")}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                  llmPriorityOrder.trim().toLowerCase() === "performance"
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                Desempenho Global (Recomendado)
+              </button>
+              <button
+                type="button"
+                onClick={() => setLlmPriorityOrder("provider_first")}
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                  llmPriorityOrder.trim().toLowerCase() === "provider_first"
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                Por Provedor (Gemini → Groq → Ollama)
+              </button>
+            </div>
+          </div>
+          <input
+            id="settings-llm-priority"
+            type="text"
+            maxLength={1000}
+            value={llmPriorityOrder}
+            onChange={(event) => setLlmPriorityOrder(event.target.value)}
+            placeholder="performance"
+            className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+          />
+          <p className="mt-1 text-[11px] text-slate-500">
+            Use <code className="font-mono">performance</code> (intercala qualidade e velocidade
+            entre Gemini e Groq), <code className="font-mono">provider_first</code> ou uma lista{" "}
+            <code className="font-mono">provedor:modelo</code> separada por vírgulas.
+          </p>
+
+          {providersStatus?.execution_queue && providersStatus.execution_queue.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-600">Fila ativa:</span>
+              {providersStatus.execution_queue.map((entry, idx) => (
+                <span
+                  key={`${entry}-${idx}`}
+                  className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                >
+                  {idx + 1}. {entry}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Seção 2: IMAP Read-Only */}
+      {/* Seção 2: Leitura de E-mail Somente Leitura */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Mail className="h-4 w-4 text-slate-700" />
-              <span>Rastreamento Automático de E-mails (IMAP Somente Leitura)</span>
+              <span>Rastreamento Automático de E-mails (Somente Leitura)</span>
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Sincroniza retornos de RH e plataformas ATS diretamente no Painel Kanban sem alterar
-              sua caixa de entrada.
+              Sincroniza retornos de RH e portais de vagas diretamente nas suas candidaturas sem
+              alterar sua caixa de entrada.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -688,7 +883,7 @@ export function SettingsPage() {
               ) : (
                 <Wifi className="h-3.5 w-3.5" />
               )}
-              <span>Testar Conexão (Read-Only)</span>
+              <span>Testar Conexão (Somente Leitura)</span>
             </button>
             <button
               type="button"
@@ -710,12 +905,120 @@ export function SettingsPage() {
         <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
           <span>
-            <strong>Modo Somente Leitura e Pré-Filtro Local Ativos:</strong> a conexão utiliza
-            exclusivamente <code className="font-mono">INBOX (readonly=True)</code> e{" "}
-            <code className="font-mono">BODY.PEEK[]</code> (jamais marca e-mails como lidos ou
-            move mensagens). Apenas e-mails relacionados a ATS, empresas do Kanban ou termos de
-            recrutamento são encaminhados para classificação.
+            <strong>Modo Somente Leitura e Pré-Filtro Local Ativos:</strong> o WorkPass abre sua
+            caixa de entrada apenas para leitura (<code className="font-mono">readonly=True</code>),
+            nunca marca e-mails como lidos, não responde nem apaga mensagens. Apenas avisos de
+            processos seletivos são analisados; e-mails pessoais e bancários são ignorados na sua
+            própria máquina.
           </span>
+        </div>
+
+        {/* Passo a passo rápido: Senha de App */}
+        <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50/70">
+          <button
+            type="button"
+            aria-expanded={showAppPasswordGuide}
+            onClick={() => setShowAppPasswordGuide((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-100/70"
+          >
+            <span className="inline-flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-slate-600" />
+              <span>
+                Passo a passo rápido: como gerar uma Senha de App (Gmail, Outlook/Hotmail e iCloud)
+              </span>
+            </span>
+            {showAppPasswordGuide ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-slate-500" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" />
+            )}
+          </button>
+
+          {showAppPasswordGuide && (
+            <div className="space-y-3 border-t border-slate-200 bg-white px-4 py-3.5 text-xs leading-relaxed text-slate-700">
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                Importante: nunca informe a senha principal do seu e-mail. Crie uma{" "}
+                <strong>Senha de App</strong> exclusiva para leitura somente leitura no WorkPass (você
+                pode revogar essa senha a qualquer momento nas configurações do seu provedor).
+              </p>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="font-semibold text-slate-900">1. Gmail</p>
+                  <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-slate-600">
+                    <li>
+                      Ative a <strong>Verificação em duas etapas</strong> na sua Conta Google.
+                    </li>
+                    <li>
+                      Acesse{" "}
+                      <a
+                        href="https://myaccount.google.com/apppasswords"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="font-semibold text-slate-900 underline"
+                      >
+                        Senhas de app Google
+                      </a>
+                      .
+                    </li>
+                    <li>
+                      Digite o nome <code className="font-mono">WorkPass</code>, gere o código de 16
+                      letras e cole abaixo.
+                    </li>
+                  </ol>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="font-semibold text-slate-900">2. Outlook / Hotmail</p>
+                  <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-slate-600">
+                    <li>
+                      Acesse{" "}
+                      <a
+                        href="https://account.microsoft.com/security"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="font-semibold text-slate-900 underline"
+                      >
+                        Segurança Microsoft
+                      </a>{" "}
+                      e entre em <strong>Opções de segurança avançadas</strong>.
+                    </li>
+                    <li>Ative a verificação em duas etapas e clique em Senhas de aplicativo.</li>
+                    <li>
+                      Crie uma senha, cole abaixo e confirme se o IMAP está habilitado no Outlook
+                      Web.
+                    </li>
+                  </ol>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="font-semibold text-slate-900">3. iCloud Mail</p>
+                  <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-slate-600">
+                    <li>
+                      Entre em{" "}
+                      <a
+                        href="https://appleid.apple.com"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="font-semibold text-slate-900 underline"
+                      >
+                        appleid.apple.com
+                      </a>{" "}
+                      com autenticação de dois fatores ativa.
+                    </li>
+                    <li>
+                      Abra <strong>Início de Sessão e Segurança</strong> e escolha{" "}
+                      <strong>Senhas específicas de aplicativos</strong>.
+                    </li>
+                    <li>
+                      Clique em <strong>+</strong>, nomeie como{" "}
+                      <code className="font-mono">WorkPass</code> e cole a senha gerada abaixo.
+                    </li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Presets rápidos de provedores */}
@@ -1057,7 +1360,7 @@ export function SettingsPage() {
               htmlFor="settings-search-country"
               className="mb-1 block text-xs font-medium text-slate-700"
             >
-              País / Mercado (JobSpy)
+              País / Mercado de Busca
             </label>
             <input
               id="settings-search-country"
@@ -1081,7 +1384,7 @@ export function SettingsPage() {
               rows={3}
               value={defaultSearchTermsText}
               onChange={(event) => setDefaultSearchTermsText(event.target.value)}
-              placeholder={"Desenvolvedor Backend Python\nEngenheiro de Dados\nAnalista de Dados"}
+              placeholder={"Desenvolvedor Júnior\nAnalista Administrativo\nAnalista Financeiro"}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
             />
           </div>
@@ -1091,14 +1394,14 @@ export function SettingsPage() {
               htmlFor="settings-inhire-tenants"
               className="mb-1 block text-xs font-medium text-slate-700"
             >
-              Slugs Inhire monitorados (um por linha)
+              Empresas na Inhire monitoradas (uma por linha)
             </label>
             <textarea
               id="settings-inhire-tenants"
               rows={3}
               value={inhireTenantsText}
               onChange={(event) => setInhireTenantsText(event.target.value)}
-              placeholder={"empresa-exemplo\noutro-tenant"}
+              placeholder={"empresa-exemplo\noutra-empresa"}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
             />
           </div>

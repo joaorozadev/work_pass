@@ -11,6 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, utc_now
 
 if TYPE_CHECKING:
+    from app.models.application import Application
     from app.models.tailored_resume import TailoredResume
 
 
@@ -80,6 +81,11 @@ class MasterProfile(Base):
     )
 
     tailored_resumes: Mapped[list["TailoredResume"]] = relationship(
+        back_populates="master_profile",
+        lazy="raise",
+        passive_deletes=True,
+    )
+    applications: Mapped[list["Application"]] = relationship(
         back_populates="master_profile",
         lazy="raise",
         passive_deletes=True,

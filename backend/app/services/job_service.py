@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from datetime import timedelta
+from typing import Any, Literal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,12 +102,114 @@ def _to_job_read(
     )
 
 
+JobSavedFilter = Literal["all", "saved", "unsaved"]
+JobSortBy = Literal["score_desc", "recent_desc", "company_asc"]
+
+BRAZIL_STATE_PATTERNS: dict[str, str] = {
+    "AC": r"acre|rio branco",
+    "AL": r"alagoas|macei[oó]",
+    "AP": r"amap[aá]|macap[aá]",
+    "AM": r"amazonas|manaus",
+    "BA": r"bahia|salvador|feira de santana|lauro de freitas|vit[oó]ria da conquista",
+    "CE": r"cear[aá]|fortaleza|juazeiro do norte|sobral",
+    "DF": r"distrito federal|bras[ií]lia|[aá]guas claras|taguatinga",
+    "ES": r"esp[ií]rito santo|vit[oó]ria(?!\s+d[aeo]\s)|vila velha|cariacica|linhares|guarapari",
+    "GO": r"goi[aá]s|goi[aâ]nia|an[aá]polis|aparecida de goi[aâ]nia",
+    "MA": r"maranh[aã]o|s[aã]o lu[ií]s|imperatriz",
+    "MT": r"mato grosso|cuiab[aá]|v[aá]rzea grande|rondon[oó]polis|sinop",
+    "MS": r"mato grosso do sul|campo grande|dourados",
+    "MG": (
+        r"minas gerais|belo horizonte|uberl[aâ]ndia|juiz de fora|contagem|"
+        r"betim|nova lima|santa rita do sapuca[ií]|itajub[aá]|montes claros"
+    ),
+    "PA": r"par[á]|estado do par[aá]|bel[eé]m|ananindeua|santar[eé]m|marab[aá]",
+    "PB": r"para[ií]ba|jo[aã]o pessoa|campina grande",
+    "PR": (
+        r"paran[aá]|curitiba|londrina|maring[aá]|ponta grossa|"
+        r"cascavel|foz do igua[cç]u|s[aã]o jos[eé] dos pinhais"
+    ),
+    "PE": r"pernambuco|recife|olinda|jaboat[aã]o|caruaru",
+    "PI": r"piau[ií]|teresina|parna[ií]ba",
+    "RJ": (
+        r"rio de janeiro|niter[oó]i|duque de caxias|petr[oó]polis|"
+        r"volta redonda|campos dos goytacazes|s[aã]o gon[cç]alo|nova igua[cç]u"
+    ),
+    "RN": r"rio grande do norte|natal|mossor[oó]",
+    "RS": (
+        r"rio grande do sul|porto alegre|caxias do sul|pelotas|"
+        r"canoas|santa maria|s[aã]o leopoldo|novo hamburgo"
+    ),
+    "RO": r"rond[oô]nia|porto velho|ji-paran[aá]",
+    "RR": r"roraima|boa vista",
+    "SC": (
+        r"santa catarina|florian[oó]polis|joinville|blumenau|"
+        r"itaja[ií]|chapec[oó]|crici[uú]ma|palho[cç]a|balne[aá]rio cambori[uú]"
+    ),
+    "SP": (
+        r"s[aã]o paulo|campinas|barueri|osasco|alphaville|"
+        r"s[aã]o jos[eé] dos campos|santo andr[eé]|s[aã]o bernardo|"
+        r"s[aã]o caetano|guarulhos|sorocaba|ribeir[aã]o preto|"
+        r"jundia[ií]|piracicaba|bauru|santos"
+    ),
+    "SE": r"sergipe|aracaju",
+    "TO": r"tocantins|palmas|aragua[ií]na",
+}
+
+
+def _escape_like(term: str) -> str:
+    """Escapa caracteres curinga para consultas LIKE/ILIKE seguras."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def normalize_brazil_state(state: str | None) -> str | None:
+    """Normaliza e valida sigla de UF brasileira para filtro do Radar."""
+    if not state or not state.strip():
+        return None
+    normalized = state.strip().upper()
+    if normalized not in BRAZIL_STATE_PATTERNS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"UF invalida para filtro do Radar: '{state}'. "
+                "Informe uma sigla brasileira valida (ex.: SP, RJ, MG)."
+            ),
+        )
+    return normalized
+
+
+def _build_state_filter_clause(uf: str):
+    """Constroi filtro regex por UF evitando falsos positivos como 'Spring' ou 'to'."""
+    uf_upper_regex = rf"(^|[^a-zA-ZÀ-ÿ]){uf}($|[^a-zA-ZÀ-ÿ])"
+    uf_delim_regex = rf"(^|[-,/(\[]\s*){uf}($|[\s,)/\]-])"
+    place_regex = rf"(^|[^a-zA-ZÀ-ÿ])({BRAZIL_STATE_PATTERNS[uf]})($|[^a-zA-ZÀ-ÿ])"
+
+    place_match = JobPosting.location.op("~*")(place_regex)
+    if uf == "MT":
+        place_match = and_(
+            place_match,
+            not_(JobPosting.location.op("~*")(r"mato grosso do sul")),
+        )
+
+    return and_(
+        JobPosting.location.is_not(None),
+        or_(
+            JobPosting.location.op("~")(uf_upper_regex),
+            JobPosting.location.op("~*")(uf_delim_regex),
+            place_match,
+        ),
+    )
+
+
 def _apply_base_filters(
     stmt,
     *,
     source: JobSource | None,
     work_model: WorkModel | None,
     seniority: str | None,
+    state: str | None,
+    posted_days: int | None,
+    saved_status: JobSavedFilter,
+    has_salary: bool,
     search: str | None,
     include_hidden: bool,
 ):
@@ -117,10 +220,30 @@ def _apply_base_filters(
     if work_model is not None:
         stmt = stmt.where(JobPosting.work_model == work_model)
     if seniority and seniority.strip():
-        stmt = stmt.where(JobPosting.seniority.ilike(f"%{seniority.strip()}%"))
+        escaped_seniority = _escape_like(seniority.strip())
+        stmt = stmt.where(JobPosting.seniority.ilike(f"%{escaped_seniority}%", escape="\\"))
+    if state is not None:
+        stmt = stmt.where(_build_state_filter_clause(state))
+    if posted_days is not None:
+        cutoff = utc_now() - timedelta(days=posted_days)
+        effective_date = func.coalesce(JobPosting.published_at, JobPosting.scraped_at)
+        stmt = stmt.where(effective_date >= cutoff)
+    if saved_status != "all":
+        saved_job_ids_subq = select(Application.job_posting_id).where(
+            Application.job_posting_id.is_not(None)
+        )
+        if saved_status == "saved":
+            stmt = stmt.where(JobPosting.id.in_(saved_job_ids_subq))
+        else:
+            stmt = stmt.where(JobPosting.id.not_in(saved_job_ids_subq))
+    if has_salary:
+        stmt = stmt.where(
+            JobPosting.salary_range.is_not(None),
+            func.length(func.trim(JobPosting.salary_range)) > 0,
+        )
     if search and search.strip():
         term = search.strip()
-        like_pattern = f"%{term}%"
+        like_pattern = f"%{_escape_like(term)}%"
         fts_vector = func.to_tsvector(
             "portuguese",
             func.coalesce(JobPosting.title, "")
@@ -131,8 +254,8 @@ def _apply_base_filters(
         stmt = stmt.where(
             or_(
                 fts_vector.op("@@")(fts_query),
-                JobPosting.title.ilike(like_pattern),
-                JobPosting.company_name.ilike(like_pattern),
+                JobPosting.title.ilike(like_pattern, escape="\\"),
+                JobPosting.company_name.ilike(like_pattern, escape="\\"),
             )
         )
     return stmt
@@ -144,6 +267,11 @@ async def list_jobs(
     source: JobSource | None = None,
     work_model: WorkModel | None = None,
     seniority: str | None = None,
+    state: str | None = None,
+    posted_days: int | None = None,
+    saved_status: JobSavedFilter = "all",
+    has_salary: bool = False,
+    sort_by: JobSortBy = "score_desc",
     min_score: int = 0,
     search: str | None = None,
     include_hidden: bool = False,
@@ -152,6 +280,8 @@ async def list_jobs(
     offset: int = 0,
 ) -> JobListResponse:
     """Lista vagas ranqueadas por Score ATS (persistido ou comparado dinamicamente por perfil)."""
+    normalized_state = normalize_brazil_state(state)
+
     override_profile: MasterProfile | None = None
     if profile_id is not None:
         override_profile = await resolve_target_profile(session, profile_id)
@@ -162,6 +292,10 @@ async def list_jobs(
         source=source,
         work_model=work_model,
         seniority=seniority,
+        state=normalized_state,
+        posted_days=posted_days,
+        saved_status=saved_status,
+        has_salary=has_salary,
         search=search,
         include_hidden=include_hidden,
     )
@@ -181,7 +315,22 @@ async def list_jobs(
             )
             if score >= min_score:
                 scored_rows.append((score, row, breakdown))
-        scored_rows.sort(key=lambda item: (item[0], item[1].scraped_at), reverse=True)
+
+        if sort_by == "recent_desc":
+            scored_rows.sort(
+                key=lambda item: (item[1].published_at or item[1].scraped_at, item[0]),
+                reverse=True,
+            )
+        elif sort_by == "company_asc":
+            scored_rows.sort(
+                key=lambda item: (
+                    (item[1].company_name or "").strip().lower(),
+                    -item[0],
+                )
+            )
+        else:
+            scored_rows.sort(key=lambda item: (item[0], item[1].scraped_at), reverse=True)
+
         total_filtered = len(scored_rows)
         paged_scored = scored_rows[offset : offset + limit]
         app_map = await _get_saved_application_map(
@@ -204,11 +353,21 @@ async def list_jobs(
     count_stmt = select(func.count()).select_from(base_stmt.subquery())
     total = int((await session.execute(count_stmt)).scalar_one())
 
-    paged_stmt = (
-        base_stmt.order_by(JobPosting.ats_score.desc(), JobPosting.scraped_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    if sort_by == "recent_desc":
+        order_clauses = (
+            func.coalesce(JobPosting.published_at, JobPosting.scraped_at).desc(),
+            JobPosting.ats_score.desc(),
+        )
+    elif sort_by == "company_asc":
+        order_clauses = (
+            func.lower(JobPosting.company_name).asc(),
+            JobPosting.ats_score.desc(),
+            JobPosting.scraped_at.desc(),
+        )
+    else:
+        order_clauses = (JobPosting.ats_score.desc(), JobPosting.scraped_at.desc())
+
+    paged_stmt = base_stmt.order_by(*order_clauses).limit(limit).offset(offset)
     rows = list((await session.execute(paged_stmt)).scalars().all())
     app_map = await _get_saved_application_map(session, [row.id for row in rows])
     items = [_to_job_read(row, app_map) for row in rows]
@@ -309,9 +468,17 @@ async def rescore_all_jobs(
 async def save_job_to_application(
     session: AsyncSession,
     job_id: uuid.UUID,
+    profile_id: uuid.UUID | None = None,
+    *,
+    master_profile_id: uuid.UUID | None = None,
 ) -> JobSaveApplicationResponse:
     """Cria (ou reutiliza) card na coluna SAVED do Kanban vinculado a vaga."""
     job = await get_job_entity_or_404(session, job_id)
+    requested_profile_id = profile_id if profile_id is not None else master_profile_id
+    resolved_profile_id: uuid.UUID | None = None
+    if requested_profile_id is not None:
+        profile = await resolve_target_profile(session, requested_profile_id)
+        resolved_profile_id = profile.id if profile is not None else None
 
     existing_stmt = (
         select(Application)
@@ -321,6 +488,9 @@ async def save_job_to_application(
     )
     existing = (await session.execute(existing_stmt)).scalar_one_or_none()
     if existing is not None:
+        if existing.master_profile_id is None and resolved_profile_id is not None:
+            existing.master_profile_id = resolved_profile_id
+            await session.commit()
         return JobSaveApplicationResponse(
             application_id=existing.id,
             job_posting_id=job.id,
@@ -336,6 +506,7 @@ async def save_job_to_application(
     now = utc_now()
     application = Application(
         job_posting_id=job.id,
+        master_profile_id=resolved_profile_id,
         company_name=job.company_name,
         role_title=job.title,
         job_url=job.url,
@@ -361,6 +532,9 @@ async def save_job_to_application(
         await session.rollback()
         existing = (await session.execute(existing_stmt)).scalar_one_or_none()
         if existing is not None:
+            if existing.master_profile_id is None and resolved_profile_id is not None:
+                existing.master_profile_id = resolved_profile_id
+                await session.commit()
             return JobSaveApplicationResponse(
                 application_id=existing.id,
                 job_posting_id=job.id,

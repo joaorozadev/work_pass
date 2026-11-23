@@ -14,6 +14,7 @@ from app.models.enums import ApplicationStatus
 if TYPE_CHECKING:
     from app.models.email_event import EmailEvent
     from app.models.job_posting import JobPosting
+    from app.models.master_profile import MasterProfile
     from app.models.tailored_resume import TailoredResume
 
 
@@ -26,6 +27,12 @@ class Application(Base):
     job_posting_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("job_postings.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    master_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("master_profiles.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -65,8 +72,16 @@ class Application(Base):
         default=list,
         server_default=text("'[]'::jsonb"),
     )
+    interview_prep: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+    )
 
     job_posting: Mapped["JobPosting | None"] = relationship(
+        back_populates="applications",
+        lazy="raise",
+    )
+    master_profile: Mapped["MasterProfile | None"] = relationship(
         back_populates="applications",
         lazy="raise",
     )

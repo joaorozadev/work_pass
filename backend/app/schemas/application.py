@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
@@ -70,6 +70,7 @@ class ApplicationCreate(BaseModel):
     platform: str | None = Field(default="Direto", max_length=100)
     status: ApplicationStatus = ApplicationStatus.APPLIED
     job_posting_id: uuid.UUID | None = None
+    master_profile_id: uuid.UUID | None = None
     applied_at: datetime | None = None
     next_action_date: datetime | None = None
     notes: str | None = Field(default=None, max_length=5000)
@@ -90,6 +91,7 @@ class ApplicationUpdate(BaseModel):
     job_url: HttpUrl | None = None
     platform: str | None = Field(default=None, max_length=100)
     status: ApplicationStatus | None = None
+    master_profile_id: uuid.UUID | None = None
     applied_at: datetime | None = None
     next_action_date: datetime | None = None
     notes: str | None = Field(default=None, max_length=5000)
@@ -111,11 +113,44 @@ class ApplicationMoveRequest(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class InterviewQuestionItem(BaseModel):
+    """Pergunta provavel de entrevista com roteiro STAR ancorado no Perfil Mestre."""
+
+    category: Literal["tecnica", "comportamental", "projeto", "negocio"]
+    question: str
+    why_asked: str
+    suggested_star_outline: str
+    grounded_experience_ref: str | None = None
+
+
+class InterviewPrepRead(BaseModel):
+    """Roteiro estruturado de preparacao para entrevista por vaga."""
+
+    generated_at: datetime
+    llm_provider_used: str
+    role_summary: str
+    questions: list[InterviewQuestionItem] = Field(default_factory=list)
+    questions_to_ask_recruiter: list[str] = Field(default_factory=list)
+    gaps_preparation_tips: list[str] = Field(default_factory=list)
+    anti_hallucination_warnings: list[str] = Field(default_factory=list)
+
+
+class InterviewPrepGenerateRequest(BaseModel):
+    """Parametros opcionais para gerar roteiro de entrevista com IA factual."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    master_profile_id: uuid.UUID | None = None
+    focus_notes: str | None = Field(default=None, max_length=600)
+
+
 class ApplicationCardRead(BaseModel):
     """Representacao compacta de um card no quadro Kanban."""
 
     id: uuid.UUID
     job_posting_id: uuid.UUID | None = None
+    master_profile_id: uuid.UUID | None = None
+    master_profile_name: str | None = None
     company_name: str
     role_title: str
     job_url: str | None = None
@@ -143,6 +178,7 @@ class ApplicationDetailRead(ApplicationCardRead):
     status_history: list[StatusHistoryEntry] = Field(default_factory=list)
     tailored_resumes: list[TailoredResumeSummaryRead] = Field(default_factory=list)
     email_events: list[EmailEventRead] = Field(default_factory=list)
+    interview_prep: InterviewPrepRead | None = None
 
 
 class KanbanBoardResponse(BaseModel):

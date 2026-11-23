@@ -75,6 +75,18 @@ export interface MasterProfileImportPreview {
   detected_sections: string[];
 }
 
+export interface MasterProfileBackupBundle {
+  schema_version: 1;
+  exported_at: string;
+  profiles: MasterProfilePayload[];
+}
+
+export interface MasterProfileImportJsonResult {
+  imported_count: number;
+  profiles: MasterProfileRead[];
+  renamed_profiles: string[];
+}
+
 export function createEmptySkillsGroup(): SkillsGroup {
   return {
     languages: [],

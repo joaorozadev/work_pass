@@ -1,6 +1,6 @@
 # Roadmap de Implementação — WorkPass
 
-> Plano dividido em 4 fases incrementais. Cada fase entrega valor funcional testável do início ao fim, mantendo custo operacional R$ 0.
+> Plano dividido em 5 fases incrementais. Cada fase entrega valor funcional testável do início ao fim, mantendo custo operacional R$ 0.
 
 ---
 
@@ -70,3 +70,31 @@
   - [x] Reconciliação automática: move o card existente no Kanban ou cria um novo card automaticamente caso a candidatura tenha sido feita por fora, exibindo a timeline de e-mails no detalhe do card.
 - [x] **Tela de Configurações:**
   - [x] Cadastro e teste de conexão IMAP, chaves gratuitas Gemini/Groq, URL do Ollama e preferências padrão de busca de vagas (cargos, cidades/remoto, intervalo de sincronização).
+
+---
+
+## Fase 5 — Experiência Guiada, Estúdio ATS Avançado, Preparação para Entrevistas e Release GitHub
+**Objetivo:** Tornar o WorkPass acessível do zero para iniciantes e para uso em dupla/multiprofissão no mesmo PC, ampliar o controle ATS no Estúdio, adicionar Preparador de Entrevistas factual, backup portátil e documentação completa para GitHub.
+
+- [x] **Evolução de Esquema & Contratos (`0003_release_enhancements`):**
+  - [x] Migração Alembic aditiva sobre `0002_app_status_history`: `applications.master_profile_id` (FK `master_profiles.id` `ON DELETE SET NULL`), `applications.interview_prep` (`JSONB`) e `tailored_resumes.initial_tailored_content` (`JSONB`).
+  - [x] Atualização dos modelos SQLAlchemy 2.0 `Mapped[]` (`lazy="raise"`) e novos schemas Pydantic v2 (`dashboard.py`, `TailoredAtsBreakdown`, `TailorOptimizeAtsRequest`, `TailorPromoteSkillRequest`, `InterviewPrepRead`, `MasterProfileBackupBundle`).
+- [x] **Backend — Visão Geral & Backup Portátil de Perfis:**
+  - [x] `dashboard_service.py` e rota `GET /api/v1/dashboard/summary` com agregações leves (`OnboardingChecklistStatus`, `FunnelMetricsSummary`, top 5 prazos e top 5 vagas).
+  - [x] `master_profile_service.py` e rotas `GET /api/v1/master-profiles/export.json` e `POST /api/v1/master-profiles/import-json` com resolução de colisões de nome e proteção de `is_default` único.
+- [x] **Backend — Estúdio ATS Avançado & 3 Templates ATS-Clean:**
+  - [x] `tailor_service.py` e rotas `POST /api/v1/tailor/{resume_id}/optimize-ats`, `/promote-skill` (exigindo `confirmed_real_experience=True` + sincronização opcional ao `MasterProfile`) e `/restore-ai-version` (rollback para `initial_tailored_content`), com inclusão de `highlighted_skills` no `TailoredAtsBreakdown`.
+  - [x] `resume_exporter.py` com 3 estilos em coluna única ATS-Clean (`classic`, `compact`, `modern`) para HTML, PDF (`fpdf2`) e DOCX (`python-docx`).
+- [x] **Backend — Kanban Multiusuário, CSV & Preparador de Entrevistas:**
+  - [x] `application_service.py` e `job_service.py` com vínculo `master_profile_id`, filtros no Kanban (`master_profile_id`, `platform`, `has_deadline`, `has_resume`), `profile_id` em `save-application` e rota `GET /api/v1/applications/export.csv` (`utf-8-sig`, `;`, BRT e sanitização anti CSV-injection).
+  - [x] `interview_prep_service.py` e rotas `POST/GET /api/v1/applications/{application_id}/interview-prep` gerando roteiro STAR ancorado exclusivamente em experiências reais do `MasterProfile` e validação anti-alucinação.
+- [x] **Documentação para GitHub & Modelo de Ambiente:**
+  - [x] `README.md` em PT-BR explicando pré-requisitos do zero (incluindo Docker Desktop Windows/Mac/Linux), instalação passo a passo, chaves gratuitas Gemini/Groq, Senha de App IMAP, uso em dupla, privacidade/testes isolados e FAQ.
+  - [x] Refinamento didático de `.env.example` (preservando todas as variáveis e defaults) e atualização de `PROJECT_ARCHITECTURE.md` e `roadmap.md`.
+- [x] **Frontend — Onboarding, Ajuda Contextual, Estúdio & Kanban Evoluídos (Onda 2):**
+  - [x] Nova tela inicial `Visão Geral`, modal `Como usar` em todas as telas, guias nas `Configurações`, remoção de jargões internos/técnicos e botões de backup JSON em `Perfis`.
+  - [x] Estúdio com diagnóstico dos 4 pilares, Otimizador ATS, promoção assistida de lacunas, editor completo, modo `Lado a Lado`, seletor dos 3 estilos ATS-Clean e restauração da versão da IA.
+  - [x] Kanban com barra de KPIs, alertas de prazo/tempo parado, filtro por Perfil/Candidato, alternância Quadro/Lista, exportação CSV e aba `Preparação para Entrevista`.
+- [x] **Verificação QA Ponta a Ponta (Onda 3):**
+  - [x] Novos testes automatizados (`test_dashboard_api.py`, `test_interview_prep_api.py` e expansão de `test_tailor_api.py`, `test_applications_api.py`, `test_master_profiles_api.py`) rodando contra o container isolado na porta `5436`.
+  - [x] Bateria final (`uv run ruff check`, `uv run pytest -v`, `npx tsc --noEmit`, `npm run build`, verificação de zero emojis/jargões internos no frontend e `.env` fora do Git).

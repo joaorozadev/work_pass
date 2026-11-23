@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import re
 import uuid
@@ -27,13 +28,18 @@ from app.schemas.master_profile import (
     SkillsGroup,
 )
 from app.schemas.tailored_resume import (
+    ResumeTemplateStyle,
+    TailoredAtsBreakdown,
     TailoredContentSchema,
     TailoredResumeRead,
     TailoredResumeUpdate,
     TailorGenerateRequest,
+    TailorOptimizeAtsRequest,
+    TailorPromoteSkillRequest,
 )
 from app.services.application_service import append_status_transition
 from app.services.ats_scorer import (
+    build_profile_scoring_context,
     collect_profile_skills,
     extract_canonical_skills,
     extract_job_keywords,
@@ -51,6 +57,7 @@ _METRIC_TOKEN_RE = re.compile(
     r"\b\d+(?:[.,]\d+)?\s*(?:%|(?:x|ms|mil|k|m)\b)",
     flags=re.IGNORECASE,
 )
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 def _is_skill_token_factual(
@@ -111,6 +118,33 @@ def _text_contains_unverified_metrics(text: str, factual_metrics: set[str]) -> l
     return [m for m in found if m not in factual_metrics]
 
 
+def _build_profile_facts(profile: MasterProfile) -> dict[str, Any]:
+    """Serializa fatos canonicos do Perfil Mestre com indices de experiencias."""
+    return {
+        "target_role": profile.target_role,
+        "base_summary": profile.base_summary,
+        "experiences": [
+            {
+                "source_index": idx,
+                "company": exp.get("company"),
+                "role": exp.get("role"),
+                "start_date": exp.get("start_date"),
+                "end_date": exp.get("end_date"),
+                "is_current": exp.get("is_current"),
+                "location": exp.get("location"),
+                "technologies": exp.get("technologies") or [],
+                "bullets": exp.get("bullets") or [],
+            }
+            for idx, exp in enumerate(profile.experiences or [])
+            if isinstance(exp, dict)
+        ],
+        "skills": profile.skills or {},
+        "projects": profile.projects or [],
+        "education": profile.education or [],
+        "certifications": profile.certifications or [],
+    }
+
+
 def _build_prompts(
     *,
     profile: MasterProfile,
@@ -139,30 +173,7 @@ def _build_prompts(
         '"bullets"}), "highlighted_skills", "recruiter_pitch" e "why_company_answer".'
     )
 
-    profile_facts = {
-        "target_role": profile.target_role,
-        "base_summary": profile.base_summary,
-        "experiences": [
-            {
-                "source_index": idx,
-                "company": exp.get("company"),
-                "role": exp.get("role"),
-                "start_date": exp.get("start_date"),
-                "end_date": exp.get("end_date"),
-                "is_current": exp.get("is_current"),
-                "location": exp.get("location"),
-                "technologies": exp.get("technologies") or [],
-                "bullets": exp.get("bullets") or [],
-            }
-            for idx, exp in enumerate(profile.experiences or [])
-            if isinstance(exp, dict)
-        ],
-        "skills": profile.skills or {},
-        "projects": profile.projects or [],
-        "education": profile.education or [],
-        "certifications": profile.certifications or [],
-    }
-
+    profile_facts = _build_profile_facts(profile)
     extra = (
         f"\nInstrucoes adicionais do candidato: {request.additional_instructions}"
         if request.additional_instructions
@@ -187,7 +198,131 @@ def _build_prompts(
     return system_prompt, user_prompt
 
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+def _map_experiences_to_source_indices(
+    current_experiences: list[ExperienceItem],
+    profile: MasterProfile,
+) -> list[dict[str, Any]]:
+    """Associa experiencias editadas do curriculo ao indice canonico do Perfil Mestre."""
+    canonical = [exp for exp in (profile.experiences or []) if isinstance(exp, dict)]
+    mapped: list[dict[str, Any]] = []
+    for exp in current_experiences:
+        src_idx: int | None = None
+        comp_norm = strip_accents_lower(exp.company)
+        role_norm = strip_accents_lower(exp.role)
+        for idx, canon in enumerate(canonical):
+            if (
+                strip_accents_lower(str(canon.get("company") or "")) == comp_norm
+                and strip_accents_lower(str(canon.get("role") or "")) == role_norm
+            ):
+                src_idx = idx
+                break
+        mapped.append(
+            {
+                "source_index": src_idx,
+                "company": exp.company,
+                "role": exp.role,
+                "technologies": list(exp.technologies),
+                "bullets": list(exp.bullets),
+            }
+        )
+    return mapped
+
+
+def _build_optimize_prompts(
+    *,
+    profile: MasterProfile,
+    current_content: TailoredContentSchema,
+    job_title: str,
+    company_name: str,
+    job_description: str,
+    current_score: int,
+    current_breakdown: TailoredAtsBreakdown,
+    underhighlighted_skills: list[str],
+    proven_domain_keywords: list[str],
+    true_missing_skills: list[str],
+    factual_metrics: list[str],
+    request: TailorOptimizeAtsRequest,
+) -> tuple[str, str]:
+    lang_instruction = (
+        "Português do Brasil (PT-BR)"
+        if current_content.target_language == "pt-BR"
+        else "English (US/International ATS standard)"
+    )
+    system_prompt = (
+        "Voce e um especialista em recrutamento tecnico ATS e otimizacao factual de curriculos. "
+        "REGRAS INVIOLAVEIS DE INTEGRIDADE (ANTI-ALUCINACAO):\n"
+        "1. O Perfil Mestre JSON fornecido e a UNICA fonte da verdade sobre o candidato.\n"
+        "2. JAMAIS invente empresas, cargos, periodos, formacoes, certificacoes, metricas "
+        "numericas ou tecnologias que nao constem explicitamente no Perfil Mestre.\n"
+        "3. JAMAIS adicione qualquer habilidade da lista de lacunas reais (true_missing_skills) "
+        "no headline, resumo, bullets, tecnologias ou highlighted_skills.\n"
+        "4. Responda EXCLUSIVAMENTE um objeto JSON valido com as chaves: "
+        '"headline", "summary", "selected_experiences" (lista de {"source_index", "technologies", '
+        '"bullets"}) e "highlighted_skills".'
+    )
+
+    title_note = (
+        f"Titulo/senioridade atual precisa aproximar-se de '{job_title}' mantendo veracidade."
+        if current_breakdown.title_match_score < 75.0
+        else "Alinhamento de titulo/cargo adequado; preserve clareza para ATS."
+    )
+    structure_note = (
+        "Inclua verbos de acao fortes e utilize as metricas reais ja comprovadas no Perfil Mestre."
+        if current_breakdown.structure_score < 85.0
+        else "Estrutura ja solida; mantenha bullets objetivos orientados a resultado."
+    )
+
+    diagnostics = {
+        "ats_score_atual": current_score,
+        "pilares_atuais": current_breakdown.model_dump(),
+        "skills_comprovadas_ainda_pouco_destacadas": underhighlighted_skills,
+        "palavras_chave_dominio_comprovadas": proven_domain_keywords,
+        "metricas_reais_do_perfil_mestre": factual_metrics,
+        "diagnostico_titulo": title_note,
+        "diagnostico_estrutura": structure_note,
+        "lacunas_reais_proibidas": true_missing_skills,
+    }
+
+    current_snapshot_block = ""
+    if request.preserve_manual_edits:
+        current_snapshot = {
+            "headline": current_content.headline,
+            "summary": current_content.summary,
+            "selected_experiences": _map_experiences_to_source_indices(
+                current_content.experiences, profile
+            ),
+            "highlighted_skills": current_content.highlighted_skills,
+        }
+        current_snapshot_block = (
+            "\n=== VERSAO ATUAL NO EDITOR (PRESERVAR AJUSTES MANUAIS FACTUAIS) ===\n"
+            f"{json.dumps(current_snapshot, ensure_ascii=False)}\n"
+        )
+
+    focus_block = (
+        f"\nInstrucoes prioritarias do candidato: {request.focus_instructions}\n"
+        if request.focus_instructions
+        else ""
+    )
+
+    user_prompt = (
+        f"Idioma de saida do curriculo: {lang_instruction}.\n"
+        f"Objetivo: elevar os 4 pilares do Score ATS utilizando EXCLUSIVAMENTE fatos reais "
+        f"do Perfil Mestre.\n\n"
+        f"=== VAGA ALVO ===\n"
+        f"Empresa: {company_name}\n"
+        f"Cargo: {job_title}\n"
+        f"Descricao da vaga:\n{job_description[:5000]}\n\n"
+        f"=== DIAGNOSTICO ATS E OPORTUNIDADES FACTUAIS ===\n"
+        f"{json.dumps(diagnostics, ensure_ascii=False)}\n"
+        f"{current_snapshot_block}"
+        f"\n=== PERFIL MESTRE CANONICO (FONTE UNICA DA VERDADE) ===\n"
+        f"{json.dumps(_build_profile_facts(profile), ensure_ascii=False)}\n"
+        f"{focus_block}\n"
+        "Otimize headline, summary, selected_experiences (via source_index) e highlighted_skills "
+        "incorporando as skills comprovadas pouco destacadas e termos de dominio reais "
+        "sem inventar nenhum dado ausente do Perfil Mestre."
+    )
+    return system_prompt, user_prompt
 
 
 def _sanitize_supporting_text(
@@ -230,6 +365,7 @@ def _enforce_factual_grounding(
     profile: MasterProfile,
     missing_skills: list[str],
     target_language: Literal["pt-BR", "en"] = "pt-BR",
+    template_style: ResumeTemplateStyle = "classic",
 ) -> TailoredContentSchema:
     """Valida e higieniza deterministicamente o JSON da LLM contra o MasterProfile."""
     warnings: list[str] = []
@@ -397,7 +533,35 @@ def _enforce_factual_grounding(
         missing_skills_acknowledged=list(missing_skills),
         anti_hallucination_warnings=list(dict.fromkeys(warnings)),
         target_language=target_language,
+        template_style=template_style,
     )
+
+
+def _sanitize_supporting_fields(
+    *,
+    llm_payload: dict[str, Any],
+    profile: MasterProfile,
+    warnings: list[str],
+) -> tuple[str | None, str | None, list[str]]:
+    """Higieniza recruiter_pitch e why_company_answer contra fatos do Perfil Mestre."""
+    factual_canonical = collect_profile_skills(profile)
+    factual_metrics = _extract_profile_metric_tokens(profile)
+    updated_warnings = list(warnings)
+    recruiter_pitch = _sanitize_supporting_text(
+        llm_payload.get("recruiter_pitch"),
+        field_label="recruiter_pitch",
+        factual_canonical=factual_canonical,
+        factual_metrics=factual_metrics,
+        warnings=updated_warnings,
+    )
+    why_company = _sanitize_supporting_text(
+        llm_payload.get("why_company_answer"),
+        field_label="why_company_answer",
+        factual_canonical=factual_canonical,
+        factual_metrics=factual_metrics,
+        warnings=updated_warnings,
+    )
+    return recruiter_pitch, why_company, list(dict.fromkeys(updated_warnings))
 
 
 def evaluate_tailored_content_ats(
@@ -406,8 +570,28 @@ def evaluate_tailored_content_ats(
     job_title: str,
     job_description: str,
     preextracted_keywords: dict[str, Any] | None = None,
-) -> tuple[int, list[str], list[str]]:
-    """Calcula Score ATS deterministico apos adaptacao usando snapshot do conteudo."""
+) -> tuple[int, list[str], list[str], TailoredAtsBreakdown]:
+    """Calcula Score ATS deterministico e 4 pilares usando snapshot completo do conteudo."""
+    skills_payload: dict[str, list[str]] = {
+        key: list(values) if isinstance(values, list) else []
+        for key, values in content.skills.model_dump().items()
+    }
+    existing_norms = {
+        strip_accents_lower(str(item))
+        for values in skills_payload.values()
+        for item in values
+        if str(item).strip()
+    }
+    extra_highlighted: list[str] = []
+    for raw_skill in content.highlighted_skills:
+        cleaned = str(raw_skill).strip()
+        norm = strip_accents_lower(cleaned)
+        if cleaned and norm not in existing_norms:
+            existing_norms.add(norm)
+            extra_highlighted.append(cleaned)
+    if extra_highlighted:
+        skills_payload["highlighted"] = extra_highlighted
+
     transient_profile = MasterProfile(
         id=uuid.uuid4(),
         profile_name="Adaptado",
@@ -420,7 +604,7 @@ def evaluate_tailored_content_ats(
         base_summary=content.summary,
         experiences=[exp.model_dump() for exp in content.experiences],
         education=[edu.model_dump() for edu in content.education],
-        skills=content.skills.model_dump(),
+        skills=skills_payload,
         projects=[proj.model_dump() for proj in content.projects],
         certifications=[cert.model_dump() for cert in content.certifications],
     )
@@ -430,10 +614,20 @@ def evaluate_tailored_content_ats(
         profile=transient_profile,
         preextracted_keywords=preextracted_keywords,
     )
+    ats_breakdown = TailoredAtsBreakdown(
+        hard_skills_score=max(0.0, min(100.0, float(breakdown.get("hard_skills_score") or 0.0))),
+        title_match_score=max(0.0, min(100.0, float(breakdown.get("title_match_score") or 0.0))),
+        domain_keywords_score=max(
+            0.0, min(100.0, float(breakdown.get("domain_keywords_score") or 0.0))
+        ),
+        structure_score=max(0.0, min(100.0, float(breakdown.get("structure_score") or 0.0))),
+        recommendations=list(breakdown.get("recommendations") or []),
+    )
     return (
         score,
         list(breakdown.get("matched_skills") or []),
         list(breakdown.get("missing_skills") or []),
+        ats_breakdown,
     )
 
 
@@ -524,6 +718,44 @@ async def _resolve_tailoring_context(
     return application, job, company_name, job_title, job_description
 
 
+def _extract_job_context(
+    job: JobPosting | None,
+    application: Application | None,
+) -> tuple[str, str, str, dict[str, Any] | None]:
+    company_name = (
+        job.company_name
+        if job is not None
+        else (application.company_name if application is not None else "empresa")
+    )
+    role_title = (
+        job.title
+        if job is not None
+        else (application.role_title if application is not None else "")
+    )
+    app_notes = application.notes if application is not None else None
+    job_desc = (
+        job.description_raw
+        if job is not None
+        else (app_notes or f"{role_title} - {company_name}".strip(" -"))
+    )
+    keywords = dict(job.extracted_keywords or {}) if job is not None else None
+    return company_name, role_title, job_desc, keywords
+
+
+async def _load_resume_relations(
+    session: AsyncSession,
+    entity: TailoredResume,
+) -> tuple[Application | None, JobPosting | None, MasterProfile | None]:
+    application = await session.get(Application, entity.application_id)
+    job = await session.get(JobPosting, entity.job_posting_id) if entity.job_posting_id else None
+    profile = (
+        await session.get(MasterProfile, entity.master_profile_id)
+        if entity.master_profile_id
+        else None
+    )
+    return application, job, profile
+
+
 async def _to_tailored_read(
     session: AsyncSession,
     entity: TailoredResume,
@@ -533,6 +765,7 @@ async def _to_tailored_read(
     profile: MasterProfile | None = None,
     matched_after: list[str] | None = None,
     missing_after: list[str] | None = None,
+    ats_breakdown_after: TailoredAtsBreakdown | None = None,
     html_preview: str | None = None,
 ) -> TailoredResumeRead:
     content = TailoredContentSchema.model_validate(entity.tailored_content)
@@ -553,11 +786,12 @@ async def _to_tailored_read(
         if job is not None
         else (application.role_title if application is not None else "")
     )
-    job_desc = job.description_raw if job is not None else (application.notes or role_title)
+    app_notes = application.notes if application is not None else None
+    job_desc = job.description_raw if job is not None else (app_notes or role_title)
     keywords = dict(job.extracted_keywords or {}) if job is not None else None
 
-    if matched_after is None or missing_after is None:
-        _, matched_after, missing_after = evaluate_tailored_content_ats(
+    if matched_after is None or missing_after is None or ats_breakdown_after is None:
+        _, matched_after, missing_after, ats_breakdown_after = evaluate_tailored_content_ats(
             content=content,
             job_title=role_title,
             job_description=job_desc,
@@ -585,6 +819,56 @@ async def _to_tailored_read(
         profile_name=profile.profile_name if profile is not None else None,
         matched_skills_after=matched_after,
         missing_skills_after=missing_after,
+        ats_breakdown_after=ats_breakdown_after,
+        can_restore_ai_version=entity.initial_tailored_content is not None,
+        html_preview=html_preview,
+    )
+
+
+async def _persist_tailored_changes(
+    session: AsyncSession,
+    entity: TailoredResume,
+    content: TailoredContentSchema,
+    *,
+    application: Application | None,
+    job: JobPosting | None,
+    profile: MasterProfile | None,
+    regenerate_files: bool = True,
+) -> TailoredResumeRead:
+    """Recalcula ATS, re-exporta arquivos via thread pool, commita e retorna leitura completa."""
+    company_name, role_title, job_desc, keywords = _extract_job_context(job, application)
+    score_after, matched_after, missing_after, ats_breakdown_after = evaluate_tailored_content_ats(
+        content=content,
+        job_title=role_title,
+        job_description=job_desc,
+        preextracted_keywords=keywords,
+    )
+    entity.tailored_content = content.model_dump()
+    entity.ats_score_after = score_after
+
+    html_preview: str | None = None
+    if regenerate_files:
+        pdf_path, docx_path, html_preview = await asyncio.to_thread(
+            export_tailored_resume_files,
+            resume_id=entity.id,
+            company_name=company_name,
+            content=content,
+            target_language=content.target_language,
+        )
+        entity.pdf_path = pdf_path
+        entity.docx_path = docx_path
+
+    await session.commit()
+    await session.refresh(entity)
+    return await _to_tailored_read(
+        session,
+        entity,
+        application=application,
+        job=job,
+        profile=profile,
+        matched_after=matched_after,
+        missing_after=missing_after,
+        ats_breakdown_after=ats_breakdown_after,
         html_preview=html_preview,
     )
 
@@ -650,31 +934,20 @@ async def generate_tailored_resume(
         profile=profile,
         missing_skills=missing_before,
         target_language=payload.target_language,
+        template_style=payload.template_style,
     )
 
-    factual_canonical = collect_profile_skills(profile)
-    factual_metrics = _extract_profile_metric_tokens(profile)
-    supporting_warnings = list(tailored_content.anti_hallucination_warnings)
-    recruiter_pitch = _sanitize_supporting_text(
-        llm_res.payload.get("recruiter_pitch"),
-        field_label="recruiter_pitch",
-        factual_canonical=factual_canonical,
-        factual_metrics=factual_metrics,
-        warnings=supporting_warnings,
+    recruiter_pitch, why_company, updated_warnings = _sanitize_supporting_fields(
+        llm_payload=llm_res.payload,
+        profile=profile,
+        warnings=tailored_content.anti_hallucination_warnings,
     )
-    why_company = _sanitize_supporting_text(
-        llm_res.payload.get("why_company_answer"),
-        field_label="why_company_answer",
-        factual_canonical=factual_canonical,
-        factual_metrics=factual_metrics,
-        warnings=supporting_warnings,
-    )
-    if len(supporting_warnings) != len(tailored_content.anti_hallucination_warnings):
+    if len(updated_warnings) != len(tailored_content.anti_hallucination_warnings):
         tailored_content = tailored_content.model_copy(
-            update={"anti_hallucination_warnings": list(dict.fromkeys(supporting_warnings))}
+            update={"anti_hallucination_warnings": updated_warnings}
         )
 
-    score_after, matched_after, missing_after = evaluate_tailored_content_ats(
+    score_after, matched_after, missing_after, ats_breakdown_after = evaluate_tailored_content_ats(
         content=tailored_content,
         job_title=job_title,
         job_description=job_description,
@@ -690,6 +963,9 @@ async def generate_tailored_resume(
         target_language=payload.target_language,
     )
 
+    if application.master_profile_id is None:
+        application.master_profile_id = profile.id
+
     entity = TailoredResume(
         id=resume_id,
         master_profile_id=profile.id,
@@ -698,6 +974,7 @@ async def generate_tailored_resume(
         ats_score_before=score_before,
         ats_score_after=score_after,
         tailored_content=tailored_content.model_dump(),
+        initial_tailored_content=tailored_content.model_dump(),
         recruiter_pitch=recruiter_pitch,
         why_company_answer=why_company,
         pdf_path=pdf_path,
@@ -717,6 +994,7 @@ async def generate_tailored_resume(
         profile=profile,
         matched_after=matched_after,
         missing_after=missing_after,
+        ats_breakdown_after=ats_breakdown_after,
         html_preview=html_preview,
     )
 
@@ -821,7 +1099,9 @@ async def update_tailored_resume(
     """Permite edicao manual no Estudio, recalcula Score ATS e regenera PDF/DOCX."""
     entity = await get_tailored_resume_entity_or_404(session, resume_id)
 
-    prev_lang = (entity.tailored_content or {}).get("target_language", "pt-BR")
+    prev_content = entity.tailored_content or {}
+    prev_lang = prev_content.get("target_language", "pt-BR")
+    prev_style = prev_content.get("template_style", "classic")
     if payload.tailored_content is not None:
         updated_data = payload.tailored_content.model_dump()
         if (
@@ -829,62 +1109,243 @@ async def update_tailored_resume(
             and prev_lang in {"pt-BR", "en"}
         ):
             updated_data["target_language"] = prev_lang
+        if (
+            "template_style" not in payload.tailored_content.model_fields_set
+            and prev_style in {"classic", "compact", "modern"}
+        ):
+            updated_data["template_style"] = prev_style
         entity.tailored_content = updated_data
     if payload.recruiter_pitch is not None:
         entity.recruiter_pitch = payload.recruiter_pitch
     if payload.why_company_answer is not None:
         entity.why_company_answer = payload.why_company_answer
 
-    application = await session.get(Application, entity.application_id)
-    job = await session.get(JobPosting, entity.job_posting_id) if entity.job_posting_id else None
-    profile = (
-        await session.get(MasterProfile, entity.master_profile_id)
-        if entity.master_profile_id
-        else None
-    )
-    company_name = (
-        job.company_name
-        if job is not None
-        else (application.company_name if application is not None else "empresa")
-    )
-    role_title = (
-        job.title
-        if job is not None
-        else (application.role_title if application is not None else "")
-    )
-    job_desc = job.description_raw if job is not None else (application.notes or role_title)
-    keywords = dict(job.extracted_keywords or {}) if job is not None else None
-
+    application, job, profile = await _load_resume_relations(session, entity)
     content = TailoredContentSchema.model_validate(entity.tailored_content)
-    score_after, matched_after, missing_after = evaluate_tailored_content_ats(
-        content=content,
-        job_title=role_title,
-        job_description=job_desc,
-        preextracted_keywords=keywords,
-    )
-    entity.ats_score_after = score_after
-
-    html_preview: str | None = None
-    if payload.regenerate_files or payload.tailored_content is not None:
-        pdf_path, docx_path, html_preview = await asyncio.to_thread(
-            export_tailored_resume_files,
-            resume_id=entity.id,
-            company_name=company_name,
-            content=content,
-            target_language=content.target_language,
-        )
-        entity.pdf_path = pdf_path
-        entity.docx_path = docx_path
-
-    await session.commit()
-    await session.refresh(entity)
-    return await _to_tailored_read(
+    return await _persist_tailored_changes(
         session,
         entity,
+        content,
         application=application,
         job=job,
         profile=profile,
-        matched_after=matched_after,
-        missing_after=missing_after,
-        html_preview=html_preview,
+        regenerate_files=payload.regenerate_files or payload.tailored_content is not None,
+    )
+
+
+async def optimize_tailored_resume_ats(
+    session: AsyncSession,
+    resume_id: uuid.UUID,
+    payload: TailorOptimizeAtsRequest,
+    *,
+    llm_transport: httpx.AsyncBaseTransport | None = None,
+) -> TailoredResumeRead:
+    """Reotimiza os 4 pilares ATS com 100% factualidade ancorada no Perfil Mestre."""
+    entity = await get_tailored_resume_entity_or_404(session, resume_id)
+    application, job, profile = await _load_resume_relations(session, entity)
+    if profile is None and application is not None and application.master_profile_id is not None:
+        profile = await session.get(MasterProfile, application.master_profile_id)
+    if profile is None:
+        profile = await resolve_target_profile(session, None)
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cadastre ou vincule um Perfil Mestre antes de otimizar o curriculo.",
+        )
+
+    company_name, role_title, job_desc, keywords = _extract_job_context(job, application)
+    effective_keywords = keywords if keywords else extract_job_keywords(role_title, job_desc)
+    current_content = TailoredContentSchema.model_validate(entity.tailored_content)
+
+    current_score, current_matched, _, current_breakdown = evaluate_tailored_content_ats(
+        content=current_content,
+        job_title=role_title,
+        job_description=job_desc,
+        preextracted_keywords=effective_keywords,
+    )
+    _, profile_breakdown, _ = score_job_against_profile(
+        title=role_title,
+        description_raw=job_desc,
+        profile=profile,
+        preextracted_keywords=effective_keywords,
+    )
+    profile_matched = list(profile_breakdown.get("matched_skills") or [])
+    profile_missing = list(profile_breakdown.get("missing_skills") or [])
+
+    current_matched_norms = {strip_accents_lower(s) for s in current_matched}
+    current_hl_norms = {strip_accents_lower(s) for s in current_content.highlighted_skills}
+    underhighlighted_skills = [
+        skill
+        for skill in profile_matched
+        if strip_accents_lower(skill) not in current_matched_norms
+        or strip_accents_lower(skill) not in current_hl_norms
+    ]
+
+    profile_ctx = build_profile_scoring_context(profile)
+    job_domains = list(effective_keywords.get("domain_keywords") or [])
+    proven_domain_keywords = [d for d in job_domains if d in profile_ctx.matched_domains]
+    factual_metrics = sorted(_extract_profile_metric_tokens(profile))
+
+    sys_prompt, usr_prompt = _build_optimize_prompts(
+        profile=profile,
+        current_content=current_content,
+        job_title=role_title,
+        company_name=company_name,
+        job_description=job_desc,
+        current_score=current_score,
+        current_breakdown=current_breakdown,
+        underhighlighted_skills=underhighlighted_skills,
+        proven_domain_keywords=proven_domain_keywords,
+        true_missing_skills=profile_missing,
+        factual_metrics=factual_metrics,
+        request=payload,
+    )
+
+    try:
+        llm_res = await generate_structured_json(
+            system_prompt=sys_prompt,
+            user_prompt=usr_prompt,
+            transport=llm_transport,
+        )
+    except LLMRouterError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    optimized_content = _enforce_factual_grounding(
+        llm_payload=llm_res.payload,
+        profile=profile,
+        missing_skills=profile_missing,
+        target_language=current_content.target_language,
+        template_style=current_content.template_style,
+    )
+
+    if (
+        ("recruiter_pitch" in llm_res.payload and llm_res.payload.get("recruiter_pitch"))
+        or ("why_company_answer" in llm_res.payload and llm_res.payload.get("why_company_answer"))
+    ):
+        pitch, why_company, updated_warnings = _sanitize_supporting_fields(
+            llm_payload=llm_res.payload,
+            profile=profile,
+            warnings=optimized_content.anti_hallucination_warnings,
+        )
+        if pitch is not None and (not payload.preserve_manual_edits or not entity.recruiter_pitch):
+            entity.recruiter_pitch = pitch
+        if why_company is not None and (
+            not payload.preserve_manual_edits or not entity.why_company_answer
+        ):
+            entity.why_company_answer = why_company
+        if len(updated_warnings) != len(optimized_content.anti_hallucination_warnings):
+            optimized_content = optimized_content.model_copy(
+                update={"anti_hallucination_warnings": updated_warnings}
+            )
+
+    entity.llm_provider_used = llm_res.provider_used
+    return await _persist_tailored_changes(
+        session,
+        entity,
+        optimized_content,
+        application=application,
+        job=job,
+        profile=profile,
+        regenerate_files=True,
+    )
+
+
+async def promote_skill_to_tailored_resume(
+    session: AsyncSession,
+    resume_id: uuid.UUID,
+    payload: TailorPromoteSkillRequest,
+) -> TailoredResumeRead:
+    """Adiciona competencia confirmada pelo candidato ao curriculo e opcionalmente ao Perfil."""
+    if payload.confirmed_real_experience is not True:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Confirme que voce possui experiencia real nesta competencia "
+                "antes de inclui-la."
+            ),
+        )
+
+    skill_clean = payload.skill.strip()
+    if not skill_clean:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Informe o nome da competencia para adicionar ao curriculo.",
+        )
+
+    entity = await get_tailored_resume_entity_or_404(session, resume_id)
+    application, job, profile = await _load_resume_relations(session, entity)
+    content = TailoredContentSchema.model_validate(entity.tailored_content)
+
+    skill_key = skill_clean.casefold()
+    highlighted = list(content.highlighted_skills)
+    if not any(item.strip().casefold() == skill_key for item in highlighted):
+        highlighted.append(skill_clean)
+    content.highlighted_skills = highlighted
+
+    skills_dump = content.skills.model_dump()
+    bucket = list(skills_dump.get(payload.category) or [])
+    if not any(str(item).strip().casefold() == skill_key for item in bucket):
+        bucket.append(skill_clean)
+    skills_dump[payload.category] = bucket
+    content.skills = SkillsGroup.model_validate(skills_dump)
+
+    promoted_canon = {item.casefold() for item in extract_canonical_skills(skill_clean)}
+    content.missing_skills_acknowledged = [
+        item
+        for item in content.missing_skills_acknowledged
+        if item.strip().casefold() != skill_key and item.strip().casefold() not in promoted_canon
+    ]
+
+    if (
+        payload.sync_to_master_profile
+        and entity.master_profile_id is not None
+        and profile is not None
+    ):
+        master_skills: dict[str, list[str]] = {
+            key: list(values) if isinstance(values, list) else []
+            for key, values in (profile.skills or {}).items()
+        }
+        master_bucket = list(master_skills.get(payload.category) or [])
+        if not any(str(item).strip().casefold() == skill_key for item in master_bucket):
+            master_bucket.append(skill_clean)
+        master_skills[payload.category] = master_bucket
+        profile.skills = master_skills
+
+    return await _persist_tailored_changes(
+        session,
+        entity,
+        content,
+        application=application,
+        job=job,
+        profile=profile,
+        regenerate_files=True,
+    )
+
+
+async def restore_ai_version(
+    session: AsyncSession,
+    resume_id: uuid.UUID,
+) -> TailoredResumeRead:
+    """Restaura a versao original gerada pela IA mantendo o snapshot preservado."""
+    entity = await get_tailored_resume_entity_or_404(session, resume_id)
+    if entity.initial_tailored_content is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Nao ha versao original da IA disponivel para restaurar neste curriculo.",
+        )
+
+    restored_payload = copy.deepcopy(entity.initial_tailored_content)
+    content = TailoredContentSchema.model_validate(restored_payload)
+    application, job, profile = await _load_resume_relations(session, entity)
+    return await _persist_tailored_changes(
+        session,
+        entity,
+        content,
+        application=application,
+        job=job,
+        profile=profile,
+        regenerate_files=True,
     )

@@ -104,7 +104,7 @@ export function ManualCaptureModal({
                 Capturar Vaga por Link ou Texto
               </h2>
               <p className="text-xs text-slate-500">
-                Compatível com Gupy, InHire, Programathor, Vagas.com, JSON-LD ou texto colado.
+                Compatível com Gupy, InHire, Programathor, Vagas.com, links de vagas ou texto colado.
               </p>
             </div>
           </div>
@@ -145,7 +145,7 @@ export function ManualCaptureModal({
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Ex.: Engenheiro(a) Backend Python"
+                placeholder="Ex.: Analista Administrativo, Desenvolvedor Júnior"
                 className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
               />
             </div>
@@ -159,7 +159,7 @@ export function ManualCaptureModal({
                 type="text"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="Ex.: Nubank, Olist, Cora..."
+                placeholder="Ex.: Nome da empresa"
                 className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
               />
             </div>

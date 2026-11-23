@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import uuid
 from pathlib import Path
 
 import httpx
+import pdfplumber
 import pytest
 from docx import Document
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.enums import JobSource, WorkModel
 from app.models.job_posting import JobPosting
+from app.models.tailored_resume import TailoredResume
 from app.services.ats_scorer import extract_job_keywords
 from app.services.collectors.deduplicator import compute_dedup_hash
 from app.services.llm_router import LLMResult, LLMRouterError, reset_llm_telemetry
@@ -354,3 +357,292 @@ async def test_tailor_preserves_target_language_en_across_patch_and_downloads(
     docx_text = "\n".join(p.text for p in doc.paragraphs)
     assert "PROFESSIONAL SUMMARY" in docx_text
     assert "RESUMO PROFISSIONAL" not in docx_text
+
+
+@pytest.mark.asyncio
+async def test_tailor_ats_breakdown_optimize_promote_restore_and_templates(
+    api_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida 4 pilares ATS, /optimize-ats, /promote-skill, /restore-ai-version e 3 estilos."""
+    reset_llm_telemetry()
+
+    profile_resp = await api_client.post(
+        "/api/v1/master-profiles",
+        json={
+            "profile_name": "Backend Full",
+            "target_role": "Desenvolvedor Backend",
+            "is_default": True,
+            "full_name": "Carla Mendes",
+            "email": "carla@example.com",
+            "phone": "+55 11 99111-2222",
+            "location": "São Paulo, SP",
+            "base_summary": "Desenvolvedora Backend com Python e SQL.",
+            "experiences": [
+                {
+                    "company": "PayFlow",
+                    "role": "Desenvolvedora Backend Pleno",
+                    "start_date": "2022-01",
+                    "is_current": True,
+                    "location": "Remoto",
+                    "technologies": ["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"],
+                    "bullets": [
+                        "Construiu APIs REST em Python e FastAPI com cache em Redis.",
+                        "Otimizou consultas em PostgreSQL reduzindo latência em 35%.",
+                    ],
+                }
+            ],
+            "education": [
+                {
+                    "institution": "USP",
+                    "degree": "Bacharelado",
+                    "field": "Sistemas de Informação",
+                    "start_date": "2018",
+                    "end_date": "2021",
+                }
+            ],
+            "skills": {
+                "languages": ["Python", "SQL"],
+                "frameworks": ["FastAPI"],
+                "databases": ["PostgreSQL", "Redis"],
+                "devops": ["Docker"],
+            },
+        },
+    )
+    assert profile_resp.status_code == 201
+    profile_id = profile_resp.json()["id"]
+
+    desc = (
+        "Buscamos Desenvolvedor Backend Python Sênior com experiência em FastAPI, "
+        "PostgreSQL, Docker, Redis, Kafka e Kubernetes."
+    )
+    job = JobPosting(
+        dedup_hash=compute_dedup_hash(company_name="BankScale", title="Dev Backend Python Sênior"),
+        source=JobSource.GUPY,
+        title="Dev Backend Python Sênior",
+        company_name="BankScale",
+        location="Remoto",
+        work_model=WorkModel.REMOTE,
+        seniority="Sênior",
+        url="https://bankscale.gupy.io/jobs/88",
+        description_raw=desc,
+        extracted_keywords=extract_job_keywords("Dev Backend Python Sênior", desc),
+        ats_score=65,
+        ats_breakdown={},
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    llm_responses = iter(
+        [
+            # 1a chamada: /generate com resumo curto e apenas parte das skills destacadas
+            LLMResult(
+                provider_used="gemini:gemini-4-hydrogen",
+                attempts=[{"provider": "gemini", "status": "sucesso"}],
+                payload={
+                    "headline": "Desenvolvedora de Software",
+                    "summary": "Profissional com experiência em Python.",
+                    "selected_experiences": [
+                        {
+                            "source_index": 0,
+                            "technologies": ["Python"],
+                            "bullets": [
+                                "Construiu APIs REST em Python e FastAPI com cache em Redis."
+                            ],
+                        }
+                    ],
+                    "highlighted_skills": ["Python"],
+                    "recruiter_pitch": "Olá! Tenho experiência com Python e FastAPI.",
+                    "why_company_answer": "Admiro os desafios de escala da BankScale.",
+                },
+            ),
+            # 2a chamada: /optimize-ats destaca skills reais e tenta injetar Kafka + 99%
+            LLMResult(
+                provider_used="groq:qwen/qwen3.8-27b",
+                attempts=[{"provider": "groq", "status": "sucesso"}],
+                payload={
+                    "headline": "Desenvolvedora Backend Python Sênior | FastAPI & PostgreSQL",
+                    "summary": (
+                        "Desenvolvedora Backend Python Sênior com FastAPI, PostgreSQL, "
+                        "Docker e Redis reduzindo latência em 35%. "
+                        "Também dominou Kafka aumentando lucros em 99%."
+                    ),
+                    "selected_experiences": [
+                        {
+                            "source_index": 0,
+                            "technologies": ["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"],
+                            "bullets": [
+                                "Construiu APIs REST em Python e FastAPI com cache em Redis.",
+                                "Otimizou consultas em PostgreSQL reduzindo latência em 35%.",
+                            ],
+                        }
+                    ],
+                    "highlighted_skills": [
+                        "Python",
+                        "FastAPI",
+                        "PostgreSQL",
+                        "Docker",
+                        "Redis",
+                        "Kafka",
+                    ],
+                },
+            ),
+        ]
+    )
+
+    async def fake_generate_structured_json(**_kwargs: object) -> LLMResult:
+        return next(llm_responses)
+
+    monkeypatch.setattr(
+        "app.services.tailor_service.generate_structured_json",
+        fake_generate_structured_json,
+    )
+
+    # 1. Geracao inicial com template 'classic' e verificacao dos 4 pilares ATS
+    gen_resp = await api_client.post(
+        "/api/v1/tailor/generate",
+        json={
+            "job_posting_id": str(job.id),
+            "master_profile_id": profile_id,
+            "target_language": "pt-BR",
+            "template_style": "classic",
+        },
+    )
+    assert gen_resp.status_code == 201
+    initial = gen_resp.json()
+    resume_id = initial["id"]
+    initial_content_snapshot = copy.deepcopy(initial["tailored_content"])
+
+    assert initial["can_restore_ai_version"] is True
+    assert initial["tailored_content"]["template_style"] == "classic"
+    breakdown_init = initial["ats_breakdown_after"]
+    for pillar in (
+        "hard_skills_score",
+        "title_match_score",
+        "domain_keywords_score",
+        "structure_score",
+    ):
+        assert 0.0 <= breakdown_init[pillar] <= 100.0
+    assert isinstance(breakdown_init["recommendations"], list)
+
+    # 2. Otimizacao ATS factual mantem grounding e preserva initial_tailored_content
+    opt_resp = await api_client.post(
+        f"/api/v1/tailor/{resume_id}/optimize-ats",
+        json={"focus_instructions": "Destacar Docker e Redis", "preserve_manual_edits": True},
+    )
+    assert opt_resp.status_code == 200
+    optimized = opt_resp.json()
+
+    assert optimized["can_restore_ai_version"] is True
+    assert optimized["ats_score_after"] >= initial["ats_score_after"]
+    assert "Docker" in optimized["tailored_content"]["highlighted_skills"]
+    assert "Redis" in optimized["tailored_content"]["highlighted_skills"]
+    assert "Kafka" not in optimized["tailored_content"]["highlighted_skills"]
+    assert "Kafka" not in optimized["tailored_content"]["summary"]
+    assert "99%" not in optimized["tailored_content"]["summary"]
+    assert len(optimized["tailored_content"]["anti_hallucination_warnings"]) >= 1
+
+    # Confirma no banco que initial_tailored_content nao foi sobrescrito pela otimizacao
+    db_entity = await db_session.get(TailoredResume, uuid.UUID(resume_id))
+    assert db_entity is not None
+    assert db_entity.initial_tailored_content == initial_content_snapshot
+
+    # 3. /promote-skill exige confirmed_real_experience=True (HTTP 422 se False ou omitido)
+    reject_false = await api_client.post(
+        f"/api/v1/tailor/{resume_id}/promote-skill",
+        json={
+            "skill": "Kafka",
+            "category": "tools",
+            "sync_to_master_profile": True,
+            "confirmed_real_experience": False,
+        },
+    )
+    assert reject_false.status_code == 422
+
+    reject_omitted = await api_client.post(
+        f"/api/v1/tailor/{resume_id}/promote-skill",
+        json={"skill": "Kafka", "category": "tools"},
+    )
+    assert reject_omitted.status_code == 422
+
+    # Promocao sem sincronizar ao MasterProfile
+    promote_nosync = await api_client.post(
+        f"/api/v1/tailor/{resume_id}/promote-skill",
+        json={
+            "skill": "Kubernetes",
+            "category": "devops",
+            "sync_to_master_profile": False,
+            "confirmed_real_experience": True,
+        },
+    )
+    assert promote_nosync.status_code == 200
+    nosync_data = promote_nosync.json()
+    assert "Kubernetes" in nosync_data["tailored_content"]["highlighted_skills"]
+    assert "Kubernetes" in nosync_data["tailored_content"]["skills"]["devops"]
+
+    # Promocao sincronizando ao MasterProfile
+    promote_sync = await api_client.post(
+        f"/api/v1/tailor/{resume_id}/promote-skill",
+        json={
+            "skill": "Kafka",
+            "category": "tools",
+            "sync_to_master_profile": True,
+            "confirmed_real_experience": True,
+        },
+    )
+    assert promote_sync.status_code == 200
+    promoted = promote_sync.json()
+    assert "Kafka" in promoted["tailored_content"]["highlighted_skills"]
+    assert "Kafka" in promoted["tailored_content"]["skills"]["tools"]
+    assert "Kafka" not in promoted["missing_skills_after"]
+    assert promoted["ats_score_after"] > initial["ats_score_after"]
+
+    profile_after = (await api_client.get(f"/api/v1/master-profiles/{profile_id}")).json()
+    assert "Kafka" in profile_after["skills"]["tools"]
+    assert "Kubernetes" not in profile_after["skills"]["devops"]
+
+    # 4. /restore-ai-version retorna ao snapshot inicial da IA e recalcula ATS
+    restore_resp = await api_client.post(f"/api/v1/tailor/{resume_id}/restore-ai-version")
+    assert restore_resp.status_code == 200
+    restored = restore_resp.json()
+    assert restored["tailored_content"] == initial_content_snapshot
+    assert restored["ats_score_after"] == initial["ats_score_after"]
+    assert restored["ats_breakdown_after"] == initial["ats_breakdown_after"]
+
+    # 5. Os 3 templates ATS-Clean ('classic', 'compact', 'modern') em HTML/PDF/DOCX coluna unica
+    for style in ("classic", "compact", "modern"):
+        styled_content = copy.deepcopy(restored["tailored_content"])
+        styled_content["template_style"] = style
+        style_patch = await api_client.patch(
+            f"/api/v1/tailor/{resume_id}",
+            json={"tailored_content": styled_content, "regenerate_files": True},
+        )
+        assert style_patch.status_code == 200
+        styled = style_patch.json()
+        assert styled["tailored_content"]["template_style"] == style
+        assert f'data-template-style="{style}"' in styled["html_preview"]
+        assert f"ats-resume--{style}" in styled["html_preview"]
+
+        pdf_resp = await api_client.get(f"/api/v1/tailor/{resume_id}/download/pdf")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.content.startswith(b"%PDF")
+        with pdfplumber.open(io.BytesIO(pdf_resp.content)) as pdf:
+            pdf_text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        assert "Carla Mendes" in pdf_text
+
+        docx_resp = await api_client.get(f"/api/v1/tailor/{resume_id}/download/docx")
+        assert docx_resp.status_code == 200
+        doc = Document(io.BytesIO(docx_resp.content))
+        assert len(doc.tables) == 0
+        docx_text = "\n".join(p.text for p in doc.paragraphs)
+        assert "Carla Mendes" in docx_text
+
+    # 6. Caso legado sem initial_tailored_content retorna HTTP 409 ao tentar restaurar
+    db_entity_legacy = await db_session.get(TailoredResume, uuid.UUID(resume_id))
+    assert db_entity_legacy is not None
+    db_entity_legacy.initial_tailored_content = None
+    await db_session.commit()
+
+    legacy_restore = await api_client.post(f"/api/v1/tailor/{resume_id}/restore-ai-version")
+    assert legacy_restore.status_code == 409

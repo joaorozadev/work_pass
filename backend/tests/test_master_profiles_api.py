@@ -222,3 +222,116 @@ async def test_unset_default_with_multiple_profiles_and_patch_null_validation(
             json=null_payload,
         )
         assert err_res.status_code == 422
+
+
+async def test_export_and_import_json_backup_collision_and_single_default(
+    api_client: AsyncClient,
+) -> None:
+    """Valida backup JSON, resolucao de colisao case-insensitive e unicidade de is_default."""
+    p1_res = await api_client.post(
+        "/api/v1/master-profiles",
+        json=_build_profile_payload("Backend", "Engenheiro Backend", is_default=True),
+    )
+    assert p1_res.status_code == 201
+    p1 = p1_res.json()
+
+    long_name = "Perfil Especialista Muito Longo " + ("X" * 90)  # 122 chars -> truncar para 120?
+    long_name_120 = long_name[:120]
+    p2_res = await api_client.post(
+        "/api/v1/master-profiles",
+        json=_build_profile_payload(long_name_120, "Analista de Dados", is_default=False),
+    )
+    assert p2_res.status_code == 201
+    p2 = p2_res.json()
+
+    # 1. Exportacao completa
+    export_all = await api_client.get("/api/v1/master-profiles/export.json")
+    assert export_all.status_code == 200
+    assert "workpass-perfis-backup.json" in export_all.headers["content-disposition"]
+    bundle = export_all.json()
+    assert bundle["schema_version"] == 1
+    assert "exported_at" in bundle
+    assert len(bundle["profiles"]) == 2
+    assert {item["profile_name"] for item in bundle["profiles"]} == {"Backend", long_name_120}
+
+    # 2. Exportacao unitaria por profile_id e 404 para UUID inexistente
+    export_one = await api_client.get(
+        f"/api/v1/master-profiles/export.json?profile_id={p2['id']}"
+    )
+    assert export_one.status_code == 200
+    assert len(export_one.json()["profiles"]) == 1
+    assert export_one.json()["profiles"][0]["profile_name"] == long_name_120
+
+    export_missing = await api_client.get(
+        f"/api/v1/master-profiles/export.json?profile_id={uuid.uuid4()}"
+    )
+    assert export_missing.status_code == 404
+
+    # 3. Importacao com colisoes case-insensitive e is_default=True quando ja existe padrao no banco
+    import_bundle = {
+        "schema_version": 1,
+        "exported_at": bundle["exported_at"],
+        "profiles": [
+            _build_profile_payload("backend", "Backend Importado 1", is_default=True),
+            _build_profile_payload("BACKEND", "Backend Importado 2", is_default=True),
+            _build_profile_payload(long_name_120, "Dados Longo", is_default=False),
+            _build_profile_payload("Produto", "Product Manager", is_default=True),
+        ],
+    }
+    import_res = await api_client.post(
+        "/api/v1/master-profiles/import-json",
+        json=import_bundle,
+    )
+    assert import_res.status_code == 201
+    imported = import_res.json()
+    assert imported["imported_count"] == 4
+    assert len(imported["profiles"]) == 4
+
+    long_renamed = next(
+        p["profile_name"] for p in imported["profiles"] if p["target_role"] == "Dados Longo"
+    )
+    assert long_renamed.endswith(" (Importado)")
+    assert len(long_renamed) <= 120
+
+    assert imported["renamed_profiles"] == [
+        "backend (Importado)",
+        "BACKEND (Importado 2)",
+        long_renamed,
+    ]
+    assert [p["profile_name"] for p in imported["profiles"]] == [
+        "backend (Importado)",
+        "BACKEND (Importado 2)",
+        long_renamed,
+        "Produto",
+    ]
+
+    # Garante que exatamente 1 perfil no banco e is_default=True (o original p1)
+    all_profiles = (await api_client.get("/api/v1/master-profiles")).json()
+    assert len(all_profiles) == 6
+    defaults = [item for item in all_profiles if item["is_default"] is True]
+    assert len(defaults) == 1
+    assert defaults[0]["id"] == p1["id"]
+
+
+async def test_import_json_into_empty_database_sets_single_default(
+    api_client: AsyncClient,
+) -> None:
+    """Ao importar para banco vazio com multiplos is_default=True, apenas 1 fica padrao."""
+    bundle = {
+        "schema_version": 1,
+        "exported_at": "2026-11-23T18:00:00Z",
+        "profiles": [
+            _build_profile_payload("Joao", "Desenvolvedor", is_default=False),
+            _build_profile_payload("Maria", "Financeiro", is_default=True),
+            _build_profile_payload("Maria", "Controladoria", is_default=True),
+        ],
+    }
+    res = await api_client.post("/api/v1/master-profiles/import-json", json=bundle)
+    assert res.status_code == 201
+    data = res.json()
+    assert data["imported_count"] == 3
+    assert data["renamed_profiles"] == ["Maria (Importado)"]
+
+    defaults = [item for item in data["profiles"] if item["is_default"] is True]
+    assert len(defaults) == 1
+    assert defaults[0]["profile_name"] == "Maria"

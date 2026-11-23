@@ -7,6 +7,8 @@ import type {
   JobPostingRead,
   JobRescoreResponse,
   JobSaveApplicationResponse,
+  JobSavedFilter,
+  JobSortBy,
   JobSource,
   WorkModel,
 } from "../types/jobPosting";
@@ -16,6 +18,11 @@ export interface JobListFilters {
   source?: JobSource | "";
   work_model?: WorkModel | "";
   seniority?: string;
+  state?: string;
+  posted_days?: number | null;
+  saved_status?: JobSavedFilter;
+  has_salary?: boolean;
+  sort_by?: JobSortBy;
   min_score?: number;
   search?: string;
   include_hidden?: boolean;
@@ -37,6 +44,21 @@ export function listJobs(
   }
   if (filters.seniority) {
     params.set("seniority", filters.seniority);
+  }
+  if (filters.state) {
+    params.set("state", filters.state);
+  }
+  if (typeof filters.posted_days === "number" && filters.posted_days > 0) {
+    params.set("posted_days", String(filters.posted_days));
+  }
+  if (filters.saved_status && filters.saved_status !== "all") {
+    params.set("saved_status", filters.saved_status);
+  }
+  if (filters.has_salary) {
+    params.set("has_salary", "true");
+  }
+  if (filters.sort_by && filters.sort_by !== "score_desc") {
+    params.set("sort_by", filters.sort_by);
   }
   if (typeof filters.min_score === "number" && filters.min_score > 0) {
     params.set("min_score", String(filters.min_score));
@@ -112,9 +134,11 @@ export function updateJobVisibility(
 
 export function saveJobToApplication(
   jobId: string,
+  profileId?: string | null,
 ): Promise<JobSaveApplicationResponse> {
+  const query = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : "";
   return requestJson<JobSaveApplicationResponse>(
-    `${API_V1_BASE_URL}/jobs/${jobId}/save-application`,
+    `${API_V1_BASE_URL}/jobs/${jobId}/save-application${query}`,
     { method: "POST" },
   );
 }

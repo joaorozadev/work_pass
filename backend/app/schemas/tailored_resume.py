@@ -16,6 +16,18 @@ from app.schemas.master_profile import (
     SkillsGroup,
 )
 
+ResumeTemplateStyle = Literal["classic", "compact", "modern"]
+
+
+class TailoredAtsBreakdown(BaseModel):
+    """Detalhamento dos 4 pilares deterministicos do Score ATS apos adaptacao."""
+
+    hard_skills_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    title_match_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    domain_keywords_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    structure_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    recommendations: list[str] = Field(default_factory=list)
+
 
 class TailoredContentSchema(BaseModel):
     """Conteudo estruturado de um curriculo adaptado ancorado no Perfil Mestre."""
@@ -42,6 +54,7 @@ class TailoredContentSchema(BaseModel):
     missing_skills_acknowledged: list[str] = Field(default_factory=list)
     anti_hallucination_warnings: list[str] = Field(default_factory=list)
     target_language: Literal["pt-BR", "en"] = "pt-BR"
+    template_style: ResumeTemplateStyle = "classic"
 
 
 class TailorGenerateRequest(BaseModel):
@@ -54,12 +67,49 @@ class TailorGenerateRequest(BaseModel):
     master_profile_id: uuid.UUID | None = None
     target_language: Literal["pt-BR", "en"] = "pt-BR"
     tone: Literal["objetivo", "tecnico", "executivo"] = "objetivo"
+    template_style: ResumeTemplateStyle = "classic"
     additional_instructions: str | None = Field(default=None, max_length=1000)
 
     @model_validator(mode="after")
     def require_target_context(self) -> TailorGenerateRequest:
         if self.job_posting_id is None and self.application_id is None:
             raise ValueError("Informe job_posting_id ou application_id para adaptar o curriculo.")
+        return self
+
+
+class TailorOptimizeAtsRequest(BaseModel):
+    """Solicitacao de otimizacao factual dos 4 pilares ATS mantendo veracidade."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    focus_instructions: str | None = Field(default=None, max_length=600)
+    preserve_manual_edits: bool = True
+
+
+class TailorPromoteSkillRequest(BaseModel):
+    """Promocao assistida de lacuna para competencia destacada mediante confirmacao humana."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    skill: str = Field(min_length=1, max_length=100)
+    category: Literal[
+        "languages",
+        "frameworks",
+        "databases",
+        "devops",
+        "tools",
+        "soft_skills",
+        "languages_spoken",
+    ] = "tools"
+    sync_to_master_profile: bool = True
+    confirmed_real_experience: bool = False
+
+    @model_validator(mode="after")
+    def require_human_confirmation(self) -> TailorPromoteSkillRequest:
+        if self.confirmed_real_experience is not True:
+            raise ValueError(
+                "Confirme que voce possui experiencia real nesta competencia antes de inclui-la."
+            )
         return self
 
 
@@ -98,6 +148,8 @@ class TailoredResumeRead(BaseModel):
     profile_name: str | None = None
     matched_skills_after: list[str] = Field(default_factory=list)
     missing_skills_after: list[str] = Field(default_factory=list)
+    ats_breakdown_after: TailoredAtsBreakdown = Field(default_factory=TailoredAtsBreakdown)
+    can_restore_ai_version: bool = False
     html_preview: str = ""
 
 
@@ -114,8 +166,10 @@ class LLMProviderStatusItem(BaseModel):
 
 
 class LLMProvidersStatusResponse(BaseModel):
-    """Visao consolidada da cadeia Gemini -> Groq -> Ollama Local."""
+    """Visao consolidada da cadeia de modelos gratuitos e ordem ativa."""
 
     fallback_order: list[str]
     last_provider_used: str | None = None
+    priority_mode: str = "performance"
+    execution_queue: list[str] = Field(default_factory=list)
     providers: list[LLMProviderStatusItem]

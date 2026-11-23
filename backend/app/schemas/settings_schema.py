@@ -20,6 +20,7 @@ class AppSettingsRead(BaseModel):
 
     ollama_base_url: str
     ollama_model: str
+    llm_priority_order: str
 
     imap_enabled: bool
     imap_host: str
@@ -44,14 +45,15 @@ class AppSettingsUpdate(BaseModel):
 
     gemini_api_key: str | None = Field(default=None, max_length=500)
     clear_gemini_api_key: bool = False
-    gemini_model: str | None = Field(default=None, min_length=1, max_length=120)
+    gemini_model: str | None = Field(default=None, min_length=1, max_length=500)
 
     groq_api_key: str | None = Field(default=None, max_length=500)
     clear_groq_api_key: bool = False
-    groq_model: str | None = Field(default=None, min_length=1, max_length=120)
+    groq_model: str | None = Field(default=None, min_length=1, max_length=500)
 
     ollama_base_url: str | None = Field(default=None, min_length=1, max_length=300)
     ollama_model: str | None = Field(default=None, min_length=1, max_length=120)
+    llm_priority_order: str | None = Field(default=None, min_length=1, max_length=1000)
 
     imap_enabled: bool | None = None
     imap_host: str | None = Field(default=None, min_length=1, max_length=255)
@@ -93,3 +95,48 @@ class AppSettingsUpdate(BaseModel):
             if len(term) > 120:
                 raise ValueError("Cada termo padrao de busca deve ter no maximo 120 caracteres.")
         return cleaned
+
+    @field_validator("gemini_model", "groq_model")
+    @classmethod
+    def normalize_model_list(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = [item.strip() for item in value.split(",") if item and item.strip()]
+        if not parts:
+            raise ValueError("Informe ao menos um modelo valido.")
+        return ",".join(dict.fromkeys(parts))
+
+    @field_validator("llm_priority_order")
+    @classmethod
+    def validate_llm_priority_order(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        lowered = clean.lower()
+        if lowered in {"performance", "provider_first"}:
+            return lowered
+        parts = [item.strip() for item in clean.split(",") if item and item.strip()]
+        if not parts:
+            raise ValueError(
+                "Informe 'performance', 'provider_first' ou uma lista provedor:modelo."
+            )
+        normalized: list[str] = []
+        for item in parts:
+            if item.lower() == "ollama":
+                normalized.append("ollama")
+                continue
+            if ":" not in item:
+                raise ValueError(
+                    f"Entrada '{item}' invalida em LLM_PRIORITY_ORDER. "
+                    "Use 'performance', 'provider_first' ou 'provedor:modelo'."
+                )
+            provider, model = item.split(":", 1)
+            prov_clean = provider.strip().lower()
+            model_clean = model.strip()
+            if prov_clean not in {"gemini", "groq", "ollama"} or not model_clean:
+                raise ValueError(
+                    f"Entrada '{item}' invalida em LLM_PRIORITY_ORDER. "
+                    "Provedores suportados: gemini, groq, ollama."
+                )
+            normalized.append(f"{prov_clean}:{model_clean}")
+        return ",".join(dict.fromkeys(normalized))

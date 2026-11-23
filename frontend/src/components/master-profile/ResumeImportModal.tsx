@@ -15,7 +15,7 @@ export function ResumeImportModal({
   onClose,
   onApplyDraft,
 }: ResumeImportModalProps) {
-  const [profileName, setProfileName] = useState("Backend");
+  const [profileName, setProfileName] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -88,14 +88,14 @@ export function ResumeImportModal({
         <form onSubmit={handleExtract} className="mt-5 space-y-4">
           <div>
             <label htmlFor="import-profile-name" className="block text-xs font-medium text-slate-700">
-              Nome da trilha deste perfil
+              Nome deste perfil
             </label>
             <input
               id="import-profile-name"
               type="text"
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}
-              placeholder="Ex.: Backend ou Dados"
+              placeholder="Ex.: João - Desenvolvedor ou Maria - Financeiro"
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>

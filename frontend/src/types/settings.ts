@@ -7,6 +7,7 @@ export interface AppSettingsRead {
   groq_model: string;
   ollama_base_url: string;
   ollama_model: string;
+  llm_priority_order: string;
   imap_enabled: boolean;
   imap_host: string;
   imap_port: number;
@@ -31,6 +32,7 @@ export interface AppSettingsUpdate {
   groq_model?: string | null;
   ollama_base_url?: string | null;
   ollama_model?: string | null;
+  llm_priority_order?: string | null;
   imap_enabled?: boolean | null;
   imap_host?: string | null;
   imap_port?: number | null;

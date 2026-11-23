@@ -20,12 +20,15 @@ import { isAbortError } from "../services/api";
 import {
   createMasterProfile,
   deleteMasterProfile,
+  exportMasterProfilesJson,
+  importMasterProfilesJson,
   listMasterProfiles,
   replaceMasterProfile,
   setDefaultMasterProfile,
 } from "../services/masterProfiles";
 import {
   createEmptyMasterProfilePayload,
+  type MasterProfileBackupBundle,
   type MasterProfileImportPreview,
   type MasterProfilePayload,
   type MasterProfileRead,
@@ -60,7 +63,7 @@ export function MasterProfilePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isNewDraft, setIsNewDraft] = useState(false);
   const [formState, setFormState] = useState<MasterProfilePayload>(() =>
-    createEmptyMasterProfilePayload("Backend"),
+    createEmptyMasterProfilePayload(""),
   );
   const [activeTab, setActiveTab] = useState<EditorTab>("basic");
   const [isLoading, setIsLoading] = useState(true);
@@ -91,7 +94,7 @@ export function MasterProfilePage() {
         } else {
           setSelectedId(null);
           setIsNewDraft(true);
-          setFormState(createEmptyMasterProfilePayload("Backend"));
+          setFormState(createEmptyMasterProfilePayload(""));
         }
       })
       .catch((err: unknown) => {
@@ -132,16 +135,12 @@ export function MasterProfilePage() {
   }
 
   function handleStartNewProfile() {
-    const existingNames = new Set(profiles.map((p) => p.profile_name.toLowerCase()));
-    const suggestedName = !existingNames.has("backend")
-      ? "Backend"
-      : !existingNames.has("dados")
-        ? "Dados"
-        : "";
-
     setSelectedId(null);
     setIsNewDraft(true);
-    setFormState(createEmptyMasterProfilePayload(suggestedName));
+    setFormState({
+      ...createEmptyMasterProfilePayload(""),
+      is_default: profiles.length === 0,
+    });
     setActiveTab("basic");
     setHasUnsavedChanges(true);
     setFeedback(null);
@@ -293,7 +292,7 @@ export function MasterProfilePage() {
       } else {
         setSelectedId(null);
         setIsNewDraft(true);
-        setFormState(createEmptyMasterProfilePayload("Backend"));
+        setFormState(createEmptyMasterProfilePayload(""));
       }
       setHasUnsavedChanges(false);
       setFeedback({ kind: "success", text: "Perfil Mestre excluído." });
@@ -301,6 +300,126 @@ export function MasterProfilePage() {
       setFeedback({
         kind: "error",
         text: err instanceof Error ? err.message : "Erro ao excluir o Perfil Mestre.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleExportBackupJson() {
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const bundle = await exportMasterProfilesJson();
+      const serialized = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([serialized], { type: "application/json;charset=utf-8" });
+      const downloadUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      anchor.download = "workpass-perfis-backup.json";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(downloadUrl);
+      setFeedback({
+        kind: "success",
+        text: `Backup exportado com ${bundle.profiles.length} perfil(is) no arquivo workpass-perfis-backup.json.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Não foi possível exportar o backup dos perfis.",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleImportBackupJson(file: File) {
+    if (!file.name.toLowerCase().endsWith(".json")) {
+      setFeedback({
+        kind: "error",
+        text: "Selecione um arquivo com extensão .json exportado pelo WorkPass.",
+      });
+      return;
+    }
+
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const rawText = await file.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new Error("O arquivo selecionado não contém um JSON válido.");
+      }
+
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !Array.isArray((parsed as { profiles?: unknown }).profiles)
+      ) {
+        throw new Error(
+          "Formato de backup inválido. Selecione um arquivo JSON gerado pelo WorkPass.",
+        );
+      }
+
+      const rawBundle = parsed as {
+        schema_version?: unknown;
+        exported_at?: unknown;
+        profiles: MasterProfilePayload[];
+      };
+
+      if (rawBundle.schema_version !== undefined && rawBundle.schema_version !== 1) {
+        throw new Error(
+          "Versão de backup não suportada. Use um arquivo compatível com a versão 1.",
+        );
+      }
+
+      if (rawBundle.profiles.length === 0) {
+        throw new Error("O arquivo JSON selecionado não contém nenhum perfil para importar.");
+      }
+
+      const bundle: MasterProfileBackupBundle = {
+        schema_version: 1,
+        exported_at:
+          typeof rawBundle.exported_at === "string" && rawBundle.exported_at.trim()
+            ? rawBundle.exported_at
+            : new Date().toISOString(),
+        profiles: rawBundle.profiles,
+      };
+
+      const result = await importMasterProfilesJson(bundle);
+      const refreshed = await listMasterProfiles();
+      setProfiles(refreshed);
+
+      const firstImported = result.profiles[0] ?? refreshed[0] ?? null;
+      if (firstImported) {
+        setSelectedId(firstImported.id);
+        setIsNewDraft(false);
+        setFormState(toPayload(firstImported));
+        setHasUnsavedChanges(false);
+      }
+
+      const renamedNote =
+        result.renamed_profiles.length > 0
+          ? ` Nomes ajustados para evitar duplicidade: ${result.renamed_profiles.join(", ")}.`
+          : "";
+      setFeedback({
+        kind: "success",
+        text: `Backup restaurado: ${result.imported_count} perfil(is) importado(s) com sucesso.${renamedNote}`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Não foi possível importar o arquivo JSON selecionado.",
       });
     } finally {
       setIsSaving(false);
@@ -358,6 +477,8 @@ export function MasterProfilePage() {
         onSelectProfile={handleSelectProfile}
         onStartNewProfile={handleStartNewProfile}
         onOpenImportModal={() => setIsImportOpen(true)}
+        onExportBackupJson={() => void handleExportBackupJson()}
+        onImportBackupJson={(file) => void handleImportBackupJson(file)}
         onSetDefault={handleSetDefault}
         onDeleteProfile={handleDelete}
       />
@@ -431,14 +552,14 @@ export function MasterProfilePage() {
             <div className="grid gap-4 md:grid-cols-3">
               <div>
                 <label htmlFor="mp-profile-name" className="block text-xs font-medium text-slate-700">
-                  Nome da trilha do perfil *
+                  Nome do perfil *
                 </label>
                 <input
                   id="mp-profile-name"
                   type="text"
                   value={formState.profile_name}
                   onChange={(e) => updateForm({ profile_name: e.target.value })}
-                  placeholder="Ex.: Backend ou Dados"
+                  placeholder="Ex.: João - Desenvolvedor ou Maria - Financeiro"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
@@ -452,7 +573,7 @@ export function MasterProfilePage() {
                   type="text"
                   value={formState.target_role ?? ""}
                   onChange={(e) => updateForm({ target_role: e.target.value || null })}
-                  placeholder="Ex.: Engenheiro Backend Python"
+                  placeholder="Ex.: Desenvolvedor Júnior, Analista Administrativo, Enfermeiro(a)"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
@@ -566,7 +687,7 @@ export function MasterProfilePage() {
                   rows={4}
                   value={formState.base_summary}
                   onChange={(e) => updateForm({ base_summary: e.target.value })}
-                  placeholder="Descreva sua trajetória real e foco técnico para esta trilha..."
+                  placeholder="Descreva sua trajetória real, principais resultados e foco profissional deste perfil..."
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>

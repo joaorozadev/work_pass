@@ -130,6 +130,7 @@ def get_masked_settings() -> AppSettingsRead:
         groq_model=settings.groq_model,
         ollama_base_url=settings.ollama_base_url,
         ollama_model=settings.ollama_model,
+        llm_priority_order=settings.llm_priority_order,
         imap_enabled=settings.imap_enabled,
         imap_host=settings.imap_host,
         imap_port=settings.imap_port,
@@ -188,6 +189,11 @@ def _build_settings_updates(
         clean = _sanitize_single_line(payload.ollama_model)
         memory_updates["ollama_model"] = clean
         env_updates["OLLAMA_MODEL"] = clean
+
+    if payload.llm_priority_order is not None:
+        clean = _sanitize_single_line(payload.llm_priority_order)
+        memory_updates["llm_priority_order"] = clean
+        env_updates["LLM_PRIORITY_ORDER"] = clean
 
     if payload.imap_enabled is not None:
         memory_updates["imap_enabled"] = payload.imap_enabled

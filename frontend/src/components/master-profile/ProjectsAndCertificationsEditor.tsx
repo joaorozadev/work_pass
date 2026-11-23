@@ -34,7 +34,7 @@ export function ProjectsAndCertificationsEditor({
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Projetos Relevantes</h3>
             <p className="text-xs text-slate-600">
-              Projetos próprios, open-source ou entregas de portfólio.
+              Projetos próprios, acadêmicos, voluntários ou entregas relevantes de portfólio.
             </p>
           </div>
           <button
@@ -95,13 +95,13 @@ export function ProjectsAndCertificationsEditor({
                   />
                 </div>
                 <div>
-                  <label htmlFor={`proj-url-${idx}`} className="block text-xs font-medium text-slate-700">URL / Repositório</label>
+                  <label htmlFor={`proj-url-${idx}`} className="block text-xs font-medium text-slate-700">Link / Portfólio (opcional)</label>
                   <input
                     id={`proj-url-${idx}`}
                     type="text"
                     value={proj.url ?? ""}
                     onChange={(e) => updateProject(idx, { url: e.target.value || null })}
-                    placeholder="https://github.com/..."
+                    placeholder="https://..."
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-slate-900 focus:outline-none"
                   />
                 </div>
@@ -117,8 +117,8 @@ export function ProjectsAndCertificationsEditor({
                 </div>
               </div>
               <TagListInput
-                label="Stack do projeto"
-                placeholder="Ex.: Python, DuckDB, FastAPI"
+                label="Ferramentas e competências do projeto"
+                placeholder="Ex.: Python, Excel Avançado, Gestão de Projetos"
                 values={proj.technologies}
                 onChange={(technologies) => updateProject(idx, { technologies })}
               />
@@ -132,7 +132,7 @@ export function ProjectsAndCertificationsEditor({
           <div>
             <h3 className="text-sm font-semibold text-slate-900">Certificações e Cursos</h3>
             <p className="text-xs text-slate-600">
-              Certificações técnicas concluídas e verificáveis.
+              Certificações, licenças ou cursos concluídos e verificáveis.
             </p>
           </div>
           <button
@@ -194,7 +194,7 @@ export function ProjectsAndCertificationsEditor({
                     type="text"
                     value={cert.issuer}
                     onChange={(e) => updateCert(idx, { issuer: e.target.value })}
-                    placeholder="Ex.: AWS, Google Cloud, Databricks"
+                    placeholder="Ex.: FGV, Coursera, AWS, Conselho Regional"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-slate-900 focus:outline-none"
                   />
                 </div>

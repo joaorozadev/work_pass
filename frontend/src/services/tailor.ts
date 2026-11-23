@@ -1,6 +1,8 @@
 import type {
   LLMProvidersStatusResponse,
   TailorGenerateRequest,
+  TailorOptimizeAtsRequest,
+  TailorPromoteSkillRequest,
   TailoredResumeRead,
   TailoredResumeUpdate,
 } from "../types/tailoredResume";
@@ -63,6 +65,40 @@ export async function updateTailoredResume(
   });
 }
 
-export function getTailoredDownloadUrl(resumeId: string, format: "pdf" | "docx"): string {
-  return `${API_V1_BASE_URL}/tailor/${resumeId}/download/${format}`;
+export async function optimizeTailoredResumeAts(
+  resumeId: string,
+  payload: TailorOptimizeAtsRequest = {},
+): Promise<TailoredResumeRead> {
+  return requestJson<TailoredResumeRead>(`${API_V1_BASE_URL}/tailor/${resumeId}/optimize-ats`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function promoteSkillToTailoredResume(
+  resumeId: string,
+  payload: TailorPromoteSkillRequest,
+): Promise<TailoredResumeRead> {
+  return requestJson<TailoredResumeRead>(`${API_V1_BASE_URL}/tailor/${resumeId}/promote-skill`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function restoreAiVersion(resumeId: string): Promise<TailoredResumeRead> {
+  return requestJson<TailoredResumeRead>(
+    `${API_V1_BASE_URL}/tailor/${resumeId}/restore-ai-version`,
+    { method: "POST" },
+  );
+}
+
+export function getTailoredDownloadUrl(
+  resumeId: string,
+  format: "pdf" | "docx",
+  cacheKey?: string | number,
+): string {
+  const base = `${API_V1_BASE_URL}/tailor/${resumeId}/download/${format}`;
+  return cacheKey !== undefined ? `${base}?v=${encodeURIComponent(String(cacheKey))}` : base;
 }

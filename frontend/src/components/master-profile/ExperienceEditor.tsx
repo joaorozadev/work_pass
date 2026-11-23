@@ -105,7 +105,7 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
                   required
                   value={exp.role}
                   onChange={(e) => updateAt(idx, { role: e.target.value })}
-                  placeholder="Ex.: Engenheiro Backend Python"
+                  placeholder="Ex.: Analista Financeiro, Desenvolvedor Júnior, Coordenador"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
@@ -118,7 +118,7 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
                   required
                   value={exp.company}
                   onChange={(e) => updateAt(idx, { company: e.target.value })}
-                  placeholder="Ex.: Empresa Tech Brasil"
+                  placeholder="Ex.: Nome da Empresa ou Instituição"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
@@ -179,8 +179,8 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
             </div>
 
             <TagListInput
-              label="Tecnologias utilizadas"
-              placeholder="Digite e pressione Enter (ex.: Python, FastAPI, PostgreSQL)"
+              label="Ferramentas, sistemas ou competências utilizadas"
+              placeholder="Digite e pressione Enter (ex.: Python, Excel Avançado, Gestão de Projetos)"
               values={exp.technologies}
               onChange={(technologies) => updateAt(idx, { technologies })}
             />
@@ -206,7 +206,7 @@ export function ExperienceEditor({ experiences, onChange }: ExperienceEditorProp
                     aria-label={`Tópico ${bulletIdx + 1} da experiência ${idx + 1}`}
                     value={bullet}
                     onChange={(e) => updateBullet(idx, bulletIdx, e.target.value)}
-                    placeholder="Ex.: Reduziu o tempo médio de resposta da API em 40%..."
+                    placeholder="Ex.: Otimizou processos internos reduzindo o tempo de entrega em 30%..."
                     className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-slate-900 focus:outline-none"
                   />
                   <button

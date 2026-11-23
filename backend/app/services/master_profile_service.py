@@ -9,7 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utc_now
 from app.models.master_profile import MasterProfile
-from app.schemas.master_profile import MasterProfileCreate, MasterProfileUpdate
+from app.schemas.master_profile import (
+    MasterProfileBackupBundle,
+    MasterProfileCreate,
+    MasterProfileImportJsonResult,
+    MasterProfileRead,
+    MasterProfileUpdate,
+)
 
 
 async def _commit_or_conflict(
@@ -254,3 +260,147 @@ async def delete_master_profile(
             fallback.is_default = True
 
     await session.commit()
+
+
+def _to_backup_profile_payload(profile: MasterProfile) -> MasterProfileCreate:
+    """Converte entidade ORM MasterProfile para o formato portavel de backup JSON."""
+    return MasterProfileCreate.model_validate(
+        {
+            "profile_name": profile.profile_name,
+            "target_role": profile.target_role,
+            "is_default": profile.is_default,
+            "full_name": profile.full_name,
+            "email": profile.email,
+            "phone": profile.phone,
+            "location": profile.location,
+            "linkedin_url": profile.linkedin_url,
+            "github_url": profile.github_url,
+            "portfolio_url": profile.portfolio_url,
+            "base_summary": profile.base_summary,
+            "experiences": profile.experiences or [],
+            "education": profile.education or [],
+            "skills": profile.skills or {},
+            "projects": profile.projects or [],
+            "certifications": profile.certifications or [],
+        }
+    )
+
+
+def _resolve_unique_import_name(
+    original_name: str,
+    used_names_lower: set[str],
+) -> tuple[str, bool]:
+    """Resolve colisoes case-insensitive respeitando o limite de 120 caracteres."""
+    clean_name = original_name.strip()
+    if clean_name.lower() not in used_names_lower:
+        used_names_lower.add(clean_name.lower())
+        return clean_name, False
+
+    suffix = " (Importado)"
+    max_base_len = 120 - len(suffix)
+    candidate = f"{clean_name[:max_base_len].rstrip()}{suffix}"
+    if candidate.lower() not in used_names_lower:
+        used_names_lower.add(candidate.lower())
+        return candidate, True
+
+    counter = 2
+    while True:
+        suffix_n = f" (Importado {counter})"
+        max_base_n = 120 - len(suffix_n)
+        candidate = f"{clean_name[:max_base_n].rstrip()}{suffix_n}"
+        if candidate.lower() not in used_names_lower:
+            used_names_lower.add(candidate.lower())
+            return candidate, True
+        counter += 1
+
+
+async def export_master_profiles_bundle(
+    session: AsyncSession,
+    *,
+    profile_id: uuid.UUID | None = None,
+) -> MasterProfileBackupBundle:
+    """Exporta um Perfil Mestre especifico ou todos os perfis em JSON versionado."""
+    if profile_id is not None:
+        profiles = [await get_master_profile_or_404(session, profile_id)]
+    else:
+        profiles = await list_master_profiles(session)
+
+    return MasterProfileBackupBundle(
+        schema_version=1,
+        exported_at=utc_now(),
+        profiles=[_to_backup_profile_payload(profile) for profile in profiles],
+    )
+
+
+async def import_master_profiles_bundle(
+    session: AsyncSession,
+    bundle: MasterProfileBackupBundle,
+) -> MasterProfileImportJsonResult:
+    """Importa Perfis Mestres de backup JSON resolvendo colisoes e perfil padrao unico."""
+    if not bundle.profiles:
+        return MasterProfileImportJsonResult(
+            imported_count=0,
+            profiles=[],
+            renamed_profiles=[],
+        )
+
+    existing_rows = (
+        await session.execute(select(MasterProfile.profile_name, MasterProfile.is_default))
+    ).all()
+    used_names_lower = {name.strip().lower() for name, _ in existing_rows}
+    has_default_in_db = any(is_default for _, is_default in existing_rows)
+
+    default_target_index: int | None = None
+    if not has_default_in_db:
+        default_target_index = next(
+            (idx for idx, item in enumerate(bundle.profiles) if item.is_default),
+            0,
+        )
+
+    now = utc_now()
+    created_entities: list[MasterProfile] = []
+    renamed_profiles: list[str] = []
+
+    for idx, item in enumerate(bundle.profiles):
+        resolved_name, was_renamed = _resolve_unique_import_name(
+            item.profile_name, used_names_lower
+        )
+        if was_renamed:
+            renamed_profiles.append(resolved_name)
+
+        should_be_default = default_target_index == idx
+        entity = MasterProfile(
+            profile_name=resolved_name,
+            target_role=item.target_role,
+            is_default=should_be_default,
+            full_name=item.full_name,
+            email=item.email,
+            phone=item.phone,
+            location=item.location,
+            linkedin_url=item.linkedin_url,
+            github_url=item.github_url,
+            portfolio_url=item.portfolio_url,
+            base_summary=item.base_summary,
+            experiences=[exp.model_dump() for exp in item.experiences],
+            education=[edu.model_dump() for edu in item.education],
+            skills=item.skills.model_dump(),
+            projects=[proj.model_dump() for proj in item.projects],
+            certifications=[cert.model_dump() for cert in item.certifications],
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(entity)
+        created_entities.append(entity)
+
+    await _commit_or_conflict(
+        session,
+        profile_name=created_entities[0].profile_name if len(created_entities) == 1 else None,
+    )
+    for entity in created_entities:
+        await session.refresh(entity)
+
+    return MasterProfileImportJsonResult(
+        imported_count=len(created_entities),
+        profiles=[MasterProfileRead.model_validate(entity) for entity in created_entities],
+        renamed_profiles=renamed_profiles,
+    )

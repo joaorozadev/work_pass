@@ -37,6 +37,11 @@ async def list_jobs_endpoint(
     source: Annotated[JobSource | None, Query()] = None,
     work_model: Annotated[WorkModel | None, Query()] = None,
     seniority: Annotated[str | None, Query(max_length=80)] = None,
+    state: Annotated[str | None, Query(max_length=4)] = None,
+    posted_days: Annotated[int | None, Query(ge=1, le=365)] = None,
+    saved_status: Annotated[job_service.JobSavedFilter, Query()] = "all",
+    has_salary: Annotated[bool, Query()] = False,
+    sort_by: Annotated[job_service.JobSortBy, Query()] = "score_desc",
     min_score: Annotated[int, Query(ge=0, le=100)] = 0,
     search: Annotated[str | None, Query(max_length=200)] = None,
     include_hidden: Annotated[bool, Query()] = False,
@@ -50,6 +55,11 @@ async def list_jobs_endpoint(
         source=source,
         work_model=work_model,
         seniority=seniority,
+        state=state,
+        posted_days=posted_days,
+        saved_status=saved_status,
+        has_salary=has_salary,
+        sort_by=sort_by,
         min_score=min_score,
         search=search,
         include_hidden=include_hidden,
@@ -145,6 +155,11 @@ async def patch_job_visibility_endpoint(
 async def save_job_to_application_endpoint(
     job_id: uuid.UUID,
     session: DbSession,
+    profile_id: Annotated[uuid.UUID | None, Query()] = None,
 ) -> JobSaveApplicationResponse:
     """Cria card na tabela applications (status SAVED) vinculado a vaga."""
-    return await job_service.save_job_to_application(session, job_id)
+    return await job_service.save_job_to_application(
+        session,
+        job_id,
+        profile_id=profile_id,
+    )

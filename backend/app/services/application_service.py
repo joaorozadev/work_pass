@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -16,6 +18,7 @@ from app.models.base import utc_now
 from app.models.email_event import EmailEvent
 from app.models.enums import ApplicationStatus
 from app.models.job_posting import JobPosting
+from app.models.master_profile import MasterProfile
 from app.models.tailored_resume import TailoredResume
 from app.schemas.application import (
     ApplicationCardRead,
@@ -24,10 +27,77 @@ from app.schemas.application import (
     ApplicationMoveRequest,
     ApplicationUpdate,
     EmailEventRead,
+    InterviewPrepRead,
     KanbanBoardResponse,
     StatusHistoryEntry,
     TailoredResumeSummaryRead,
 )
+
+_BRT_TZ = timezone(timedelta(hours=-3))
+_CSV_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_HEADERS = (
+    "Empresa",
+    "Cargo",
+    "Perfil",
+    "Etapa",
+    "Plataforma",
+    "Score ATS",
+    "Criada em (BRT)",
+    "Última Movimentação (BRT)",
+    "Próximo Prazo (BRT)",
+    "Link da Vaga",
+    "Notas",
+)
+_STATUS_LABELS_PT_BR: dict[ApplicationStatus, str] = {
+    ApplicationStatus.SAVED: "Salvas",
+    ApplicationStatus.TAILORING: "Adaptando CV",
+    ApplicationStatus.APPLIED: "Candidatura Enviada",
+    ApplicationStatus.SCREENING: "Triagem / RH",
+    ApplicationStatus.TECHNICAL_TEST: "Teste Técnico",
+    ApplicationStatus.INTERVIEW: "Entrevista",
+    ApplicationStatus.OFFER: "Proposta",
+    ApplicationStatus.REJECTED: "Rejeitada",
+    ApplicationStatus.WITHDRAWN: "Encerrada / Desistida",
+}
+
+
+def _escape_like(term: str) -> str:
+    """Escapa caracteres curinga para consultas LIKE/ILIKE seguras."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _sanitize_csv_cell(value: Any) -> str:
+    """Neutraliza formulas em celulas CSV iniciadas por caracteres perigosos."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text and (
+        text.startswith(_CSV_INJECTION_PREFIXES)
+        or text.lstrip(" ").startswith(_CSV_INJECTION_PREFIXES)
+    ):
+        return f"'{text}"
+    return text
+
+
+def _format_datetime_brt(value: datetime | None) -> str:
+    """Converte timestamp UTC para formato brasileiro em UTC-3."""
+    if value is None:
+        return ""
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return aware.astimezone(_BRT_TZ).strftime("%d/%m/%Y %H:%M")
+
+
+async def _ensure_master_profile_exists(
+    session: AsyncSession,
+    profile_id: uuid.UUID,
+) -> None:
+    """Valida existencia do Perfil Mestre antes de vincular ao card (HTTP 404 se ausente)."""
+    stmt = select(MasterProfile.id).where(MasterProfile.id == profile_id)
+    if (await session.execute(stmt)).scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Perfil Mestre nao encontrado.",
+        )
 
 
 def append_status_transition(
@@ -72,6 +142,10 @@ def _load_options():
         selectinload(Application.tailored_resumes),
         selectinload(Application.email_events),
         selectinload(Application.job_posting),
+        selectinload(Application.master_profile).load_only(
+            MasterProfile.id,
+            MasterProfile.profile_name,
+        ),
     )
 
 
@@ -94,6 +168,10 @@ def _card_load_options():
             JobPosting.id,
             JobPosting.ats_score,
         ),
+        selectinload(Application.master_profile).load_only(
+            MasterProfile.id,
+            MasterProfile.profile_name,
+        ),
     )
 
 
@@ -107,7 +185,12 @@ async def get_application_entity_or_404(
     if not with_relations:
         entity = await session.get(Application, application_id)
     else:
-        stmt = select(Application).where(Application.id == application_id).options(*_load_options())
+        stmt = (
+            select(Application)
+            .where(Application.id == application_id)
+            .options(*_load_options())
+            .execution_options(populate_existing=True)
+        )
         entity = (await session.execute(stmt)).scalar_one_or_none()
 
     if entity is None:
@@ -132,10 +215,13 @@ def _to_card_read(entity: Application) -> ApplicationCardRead:
     latest_resume = resumes[0] if resumes else None
     latest_event = events[0] if events else None
     job_score = entity.job_posting.ats_score if entity.job_posting is not None else None
+    master_profile = entity.master_profile if "master_profile" in entity.__dict__ else None
 
     return ApplicationCardRead(
         id=entity.id,
         job_posting_id=entity.job_posting_id,
+        master_profile_id=entity.master_profile_id,
+        master_profile_name=master_profile.profile_name if master_profile is not None else None,
         company_name=entity.company_name,
         role_title=entity.role_title,
         job_url=entity.job_url,
@@ -193,6 +279,12 @@ def _to_detail_read(entity: Application) -> ApplicationDetailRead:
             )
         ]
 
+    interview_prep = (
+        InterviewPrepRead.model_validate(entity.interview_prep)
+        if entity.interview_prep
+        else None
+    )
+
     return ApplicationDetailRead(
         **card.model_dump(),
         status_history=history,
@@ -210,6 +302,7 @@ def _to_detail_read(entity: Application) -> ApplicationDetailRead:
             for r in resumes
         ],
         email_events=[EmailEventRead.model_validate(ev) for ev in events],
+        interview_prep=interview_prep,
     )
 
 
@@ -236,13 +329,15 @@ async def _lock_columns_for_update(
     return list((await session.execute(stmt)).scalars().all())
 
 
-async def list_kanban_applications(
-    session: AsyncSession,
+def _build_applications_query(
     *,
     status_filter: ApplicationStatus | None = None,
     search: str | None = None,
-) -> KanbanBoardResponse:
-    """Lista cards do Kanban ordenados por coluna e board_position."""
+    master_profile_id: uuid.UUID | None = None,
+    platform: str | None = None,
+    has_deadline: bool | None = None,
+    has_resume: bool | None = None,
+):
     stmt = (
         select(Application)
         .options(*_card_load_options())
@@ -255,23 +350,104 @@ async def list_kanban_applications(
     if status_filter is not None:
         stmt = stmt.where(Application.status == status_filter)
     if search and search.strip():
-        escaped = (
-            search.strip()
-            .replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
-        )
-        pattern = f"%{escaped}%"
+        pattern = f"%{_escape_like(search.strip())}%"
         stmt = stmt.where(
             Application.company_name.ilike(pattern, escape="\\")
             | Application.role_title.ilike(pattern, escape="\\")
         )
+    if master_profile_id is not None:
+        stmt = stmt.where(Application.master_profile_id == master_profile_id)
+    if platform and platform.strip():
+        platform_pattern = f"%{_escape_like(platform.strip())}%"
+        stmt = stmt.where(
+            Application.platform.is_not(None),
+            Application.platform.ilike(platform_pattern, escape="\\"),
+        )
+    if has_deadline is True:
+        stmt = stmt.where(Application.next_action_date.is_not(None))
+    elif has_deadline is False:
+        stmt = stmt.where(Application.next_action_date.is_(None))
+    if has_resume is True:
+        stmt = stmt.where(Application.tailored_resumes.any())
+    elif has_resume is False:
+        stmt = stmt.where(~Application.tailored_resumes.any())
+    return stmt
 
+
+async def list_kanban_applications(
+    session: AsyncSession,
+    *,
+    status_filter: ApplicationStatus | None = None,
+    search: str | None = None,
+    master_profile_id: uuid.UUID | None = None,
+    platform: str | None = None,
+    has_deadline: bool | None = None,
+    has_resume: bool | None = None,
+) -> KanbanBoardResponse:
+    """Lista cards do Kanban ordenados por coluna e board_position."""
+    stmt = _build_applications_query(
+        status_filter=status_filter,
+        search=search,
+        master_profile_id=master_profile_id,
+        platform=platform,
+        has_deadline=has_deadline,
+        has_resume=has_resume,
+    )
     rows = list((await session.execute(stmt)).scalars().all())
     return KanbanBoardResponse(
         items=[_to_card_read(row) for row in rows],
         total=len(rows),
     )
+
+
+async def export_applications_csv(
+    session: AsyncSession,
+    *,
+    status_filter: ApplicationStatus | None = None,
+    search: str | None = None,
+    master_profile_id: uuid.UUID | None = None,
+    platform: str | None = None,
+    has_deadline: bool | None = None,
+    has_resume: bool | None = None,
+) -> bytes:
+    """Exporta candidaturas filtradas em CSV UTF-8 BOM com delimitador ';' e anti-injection."""
+    stmt = _build_applications_query(
+        status_filter=status_filter,
+        search=search,
+        master_profile_id=master_profile_id,
+        platform=platform,
+        has_deadline=has_deadline,
+        has_resume=has_resume,
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\n")
+    writer.writerow(_CSV_HEADERS)
+
+    for row in rows:
+        card = _to_card_read(row)
+        ats_score = (
+            card.latest_ats_score_after
+            if card.latest_ats_score_after is not None
+            else card.job_ats_score
+        )
+        cells = (
+            card.company_name,
+            card.role_title,
+            card.master_profile_name or "",
+            _STATUS_LABELS_PT_BR.get(card.status, card.status.value),
+            card.platform or "",
+            str(ats_score) if ats_score is not None else "",
+            _format_datetime_brt(card.created_at),
+            _format_datetime_brt(card.last_status_change_at),
+            _format_datetime_brt(card.next_action_date),
+            card.job_url or "",
+            card.notes or "",
+        )
+        writer.writerow([_sanitize_csv_cell(cell) for cell in cells])
+
+    return buffer.getvalue().encode("utf-8-sig")
 
 
 async def create_manual_application(
@@ -286,6 +462,8 @@ async def create_manual_application(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Vaga vinculada nao encontrada.",
             )
+    if payload.master_profile_id is not None:
+        await _ensure_master_profile_exists(session, payload.master_profile_id)
 
     pos_stmt = select(func.coalesce(func.max(Application.board_position), -1)).where(
         Application.status == payload.status
@@ -299,6 +477,7 @@ async def create_manual_application(
 
     entity = Application(
         job_posting_id=payload.job_posting_id,
+        master_profile_id=payload.master_profile_id,
         company_name=payload.company_name,
         role_title=payload.role_title,
         job_url=str(payload.job_url) if payload.job_url else None,
@@ -344,6 +523,9 @@ async def update_application(
     """Atualiza informacoes, notas, data de acao ou etapa da candidatura."""
     entity = await get_application_entity_or_404(session, application_id, with_relations=False)
 
+    if "master_profile_id" in payload.model_fields_set and payload.master_profile_id is not None:
+        await _ensure_master_profile_exists(session, payload.master_profile_id)
+
     # Adquire locks com populate_existing=True antes de mutar `entity` em memoria
     locked_cards: list[Application] = []
     if payload.status is not None and payload.status != entity.status:
@@ -362,6 +544,8 @@ async def update_application(
         entity.job_url = str(payload.job_url) if payload.job_url else None
     if "platform" in payload.model_fields_set:
         entity.platform = payload.platform
+    if "master_profile_id" in payload.model_fields_set:
+        entity.master_profile_id = payload.master_profile_id
     if "applied_at" in payload.model_fields_set:
         entity.applied_at = payload.applied_at
     if "next_action_date" in payload.model_fields_set:
@@ -442,6 +626,7 @@ async def move_application(
         select(Application)
         .where(Application.id == moving.id)
         .options(*_card_load_options())
+        .execution_options(populate_existing=True)
     )
     hydrated = (await session.execute(stmt)).scalar_one()
     return _to_card_read(hydrated)

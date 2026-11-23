@@ -9,9 +9,15 @@ interface KanbanColumnProps {
   column: KanbanColumnConfig;
   cards: ApplicationCardRead[];
   onOpenDetail: (applicationId: string) => void;
+  isFiltered?: boolean;
 }
 
-export function KanbanColumn({ column, cards, onOpenDetail }: KanbanColumnProps) {
+export function KanbanColumn({
+  column,
+  cards,
+  onOpenDetail,
+  isFiltered = false,
+}: KanbanColumnProps) {
   const { setNodeRef, isOver } = useDroppable({
     id: `col:${column.id}`,
     data: {
@@ -45,7 +51,9 @@ export function KanbanColumn({ column, cards, onOpenDetail }: KanbanColumnProps)
         >
           {cards.length === 0 ? (
             <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-slate-300/80 p-4 text-center text-[11px] text-slate-400">
-              Arraste um card para esta etapa
+              {isFiltered
+                ? "Nenhum card nesta etapa com os filtros ativos"
+                : "Arraste um card para esta etapa"}
             </div>
           ) : (
             cards.map((card) => (

@@ -1,4 +1,6 @@
 import type {
+  MasterProfileBackupBundle,
+  MasterProfileImportJsonResult,
   MasterProfileImportPreview,
   MasterProfilePayload,
   MasterProfileRead,
@@ -61,6 +63,28 @@ export function importProfileFromResume(
     {
       method: "POST",
       body: formData,
+    },
+  );
+}
+
+export function exportMasterProfilesJson(
+  profileId?: string | null,
+): Promise<MasterProfileBackupBundle> {
+  const query = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : "";
+  return requestJson<MasterProfileBackupBundle>(
+    `${API_V1_BASE_URL}/master-profiles/export.json${query}`,
+  );
+}
+
+export function importMasterProfilesJson(
+  bundle: MasterProfileBackupBundle,
+): Promise<MasterProfileImportJsonResult> {
+  return requestJson<MasterProfileImportJsonResult>(
+    `${API_V1_BASE_URL}/master-profiles/import-json`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bundle),
     },
   );
 }

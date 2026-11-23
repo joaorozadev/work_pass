@@ -158,6 +158,60 @@ export const SENIORITY_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "Especialista/Lead", label: "Especialista / Lead" },
 ];
 
+export type JobSavedFilter = "all" | "unsaved" | "saved";
+
+export type JobSortBy = "score_desc" | "recent_desc" | "company_asc";
+
+export const BRAZIL_STATE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "AC", label: "AC — Acre" },
+  { value: "AL", label: "AL — Alagoas" },
+  { value: "AP", label: "AP — Amapá" },
+  { value: "AM", label: "AM — Amazonas" },
+  { value: "BA", label: "BA — Bahia" },
+  { value: "CE", label: "CE — Ceará" },
+  { value: "DF", label: "DF — Distrito Federal" },
+  { value: "ES", label: "ES — Espírito Santo" },
+  { value: "GO", label: "GO — Goiás" },
+  { value: "MA", label: "MA — Maranhão" },
+  { value: "MT", label: "MT — Mato Grosso" },
+  { value: "MS", label: "MS — Mato Grosso do Sul" },
+  { value: "MG", label: "MG — Minas Gerais" },
+  { value: "PA", label: "PA — Pará" },
+  { value: "PB", label: "PB — Paraíba" },
+  { value: "PR", label: "PR — Paraná" },
+  { value: "PE", label: "PE — Pernambuco" },
+  { value: "PI", label: "PI — Piauí" },
+  { value: "RJ", label: "RJ — Rio de Janeiro" },
+  { value: "RN", label: "RN — Rio Grande do Norte" },
+  { value: "RS", label: "RS — Rio Grande do Sul" },
+  { value: "RO", label: "RO — Rondônia" },
+  { value: "RR", label: "RR — Roraima" },
+  { value: "SC", label: "SC — Santa Catarina" },
+  { value: "SP", label: "SP — São Paulo" },
+  { value: "SE", label: "SE — Sergipe" },
+  { value: "TO", label: "TO — Tocantins" },
+];
+
+export const JOB_POSTED_DAYS_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 1, label: "Últimas 24 horas" },
+  { value: 3, label: "Últimos 3 dias" },
+  { value: 7, label: "Últimos 7 dias" },
+  { value: 15, label: "Últimos 15 dias" },
+  { value: 30, label: "Últimos 30 dias" },
+];
+
+export const JOB_SAVED_FILTER_OPTIONS: Array<{ value: JobSavedFilter; label: string }> = [
+  { value: "all", label: "Todas as vagas" },
+  { value: "unsaved", label: "Ainda não salvas no Kanban" },
+  { value: "saved", label: "Já salvas no Kanban" },
+];
+
+export const JOB_SORT_OPTIONS: Array<{ value: JobSortBy; label: string }> = [
+  { value: "score_desc", label: "Maior Score ATS" },
+  { value: "recent_desc", label: "Mais recentes" },
+  { value: "company_asc", label: "Empresa (A–Z)" },
+];
+
 export function formatSeniorityLabel(seniority: string | null | undefined): string {
   if (!seniority) {
     return "Não informada";

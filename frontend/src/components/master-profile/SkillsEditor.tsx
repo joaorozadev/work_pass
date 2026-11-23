@@ -13,33 +13,33 @@ const SKILL_CATEGORIES: {
 }[] = [
   {
     key: "languages",
-    label: "Linguagens de Programação",
-    placeholder: "Ex.: Python, SQL, TypeScript",
+    label: "Linguagens e Especialidades Técnicas",
+    placeholder: "Ex.: Python, SQL, Gestão de Projetos, Contabilidade",
   },
   {
     key: "frameworks",
-    label: "Frameworks e Bibliotecas",
-    placeholder: "Ex.: FastAPI, SQLAlchemy, PySpark, dbt",
+    label: "Frameworks, Metodologias e Normas",
+    placeholder: "Ex.: React, FastAPI, Scrum, IFRS / LGPD",
   },
   {
     key: "databases",
-    label: "Bancos de Dados e Warehouses",
-    placeholder: "Ex.: PostgreSQL, BigQuery, Redis",
+    label: "Bancos de Dados e Planilhas",
+    placeholder: "Ex.: Excel Avançado, PostgreSQL, Power BI",
   },
   {
     key: "devops",
-    label: "Cloud, DevOps e Infraestrutura",
-    placeholder: "Ex.: Docker, AWS, GitHub Actions, Linux",
+    label: "Nuvem, Sistemas e Infraestrutura",
+    placeholder: "Ex.: Docker, AWS, SAP, ERP",
   },
   {
     key: "tools",
-    label: "Ferramentas e Mensageria",
-    placeholder: "Ex.: Git, Airflow, Kafka, Pytest",
+    label: "Ferramentas e Softwares",
+    placeholder: "Ex.: Git, Pacote Office, CRM, Trello",
   },
   {
     key: "soft_skills",
     label: "Competências Comportamentais",
-    placeholder: "Ex.: Comunicação técnica, Mentoria",
+    placeholder: "Ex.: Comunicação, Liderança, Resolução de Problemas",
   },
   {
     key: "languages_spoken",
@@ -53,10 +53,11 @@ export function SkillsEditor({ skills, onChange }: SkillsEditorProps) {
     <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
       <div>
         <h3 className="text-sm font-semibold text-slate-900">
-          Habilidades Técnicas e Idiomas
+          Habilidades, Ferramentas e Idiomas
         </h3>
         <p className="text-xs text-slate-600">
-          Essas tags alimentam o cálculo determinístico do Score ATS (0–100%) no Radar de Vagas.
+          Essas competências alimentam o cálculo automático de compatibilidade (0–100%) no Radar de
+          Vagas.
         </p>
       </div>
 

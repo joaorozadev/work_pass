@@ -27,7 +27,7 @@ export function CollectJobsModal({
   onClose,
   onCompleted,
 }: CollectJobsModalProps) {
-  const [termsText, setTermsText] = useState("Python Backend, Engenheiro de Dados");
+  const [termsText, setTermsText] = useState("");
   const [selectedSources, setSelectedSources] = useState<JobSource[]>([
     "GUPY",
     "LINKEDIN",
@@ -160,7 +160,7 @@ export function CollectJobsModal({
               type="text"
               value={termsText}
               onChange={(e) => setTermsText(e.target.value)}
-              placeholder="Ex.: Python Backend, Engenheiro de Dados, FastAPI"
+              placeholder="Ex.: Desenvolvedor Júnior, Analista Administrativo, Financeiro"
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>

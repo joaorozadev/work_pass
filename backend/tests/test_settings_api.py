@@ -125,3 +125,49 @@ async def test_settings_env_quoting_rollback_on_io_failure_and_validation_bounds
     with pytest.raises(OSError):
         await api_client.put("/api/v1/settings", json={"imap_host": "imap.fail.example.com"})
     assert settings.imap_host == previous_host
+
+
+@pytest.mark.asyncio
+async def test_settings_supports_multi_model_lists_and_priority_order_validation(
+    api_client: httpx.AsyncClient,
+) -> None:
+    env_path = Path(settings.env_file_override_path or "")
+    env_path.write_text("POSTGRES_USER=workpass\n", encoding="utf-8")
+
+    long_gemini_list = (
+        "gemini-4-hydrogen, gemini-3.8-flash, gemini-3.6-flash, "
+        "gemini-3-flash-preview, gemini-3.5-flash-lite, "
+        "gemini-3.1-flash-lite, gemini-2.5-flash, gemini-2.5-flash-lite"
+    )
+    groq_list = "qwen/qwen3.8-27b, openai/gpt-oss-120b, llama-3.3-70b-versatile"
+
+    put_resp = await api_client.put(
+        "/api/v1/settings",
+        json={
+            "gemini_model": long_gemini_list,
+            "groq_model": groq_list,
+            "llm_priority_order": "performance",
+        },
+    )
+    assert put_resp.status_code == 200
+    body = put_resp.json()
+    assert body["gemini_model"].startswith("gemini-4-hydrogen,gemini-3.8-flash,")
+    assert len(body["gemini_model"]) > 120
+    assert body["groq_model"] == "qwen/qwen3.8-27b,openai/gpt-oss-120b,llama-3.3-70b-versatile"
+    assert body["llm_priority_order"] == "performance"
+
+    custom_resp = await api_client.put(
+        "/api/v1/settings",
+        json={"llm_priority_order": "gemini:gemini-4-hydrogen, groq:qwen/qwen3.8-27b, ollama"},
+    )
+    assert custom_resp.status_code == 200
+    assert (
+        custom_resp.json()["llm_priority_order"]
+        == "gemini:gemini-4-hydrogen,groq:qwen/qwen3.8-27b,ollama"
+    )
+
+    invalid_resp = await api_client.put(
+        "/api/v1/settings",
+        json={"llm_priority_order": "modelo_sem_provedor"},
+    )
+    assert invalid_resp.status_code == 422

@@ -82,6 +82,9 @@ export function MessagesTabPanel({
           placeholder="Gere ou edite aqui a mensagem direta para abordar a pessoa recrutadora."
           className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-slate-500 focus:outline-none"
         />
+        <p className="mt-1 text-right text-[11px] text-slate-500 tabular-nums">
+          {recruiterPitch.length} caracteres
+        </p>
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
@@ -120,6 +123,9 @@ export function MessagesTabPanel({
           placeholder="Resposta personalizada pronta para formulários da Gupy, Inhire e entrevistas."
           className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs leading-relaxed text-slate-900 focus:border-slate-500 focus:outline-none"
         />
+        <p className="mt-1 text-right text-[11px] text-slate-500 tabular-nums">
+          {whyCompanyAnswer.length} caracteres
+        </p>
       </div>
     </div>
   );

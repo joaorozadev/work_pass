@@ -39,6 +39,11 @@ const DEFAULT_FILTERS: JobListFilters = {
   source: "",
   work_model: "",
   seniority: "",
+  state: "",
+  posted_days: null,
+  saved_status: "all",
+  has_salary: false,
+  sort_by: "score_desc",
   min_score: 0,
   search: "",
   include_hidden: false,
@@ -238,53 +243,56 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
     setActiveDetailJob(null);
   }, []);
 
-  const handleSaveToKanban = useCallback(async (jobId: string) => {
-    setBusyJobId(jobId);
-    setFeedback(null);
-    try {
-      const result = await saveJobToApplication(jobId);
-      if (!isMountedRef.current) {
-        return;
-      }
-      setFeedback({
-        kind: "success",
-        text: result.already_existed
-          ? "Esta vaga já estava vinculada à coluna Salvas do Kanban."
-          : "Vaga adicionada à coluna Salvas do Painel Kanban.",
-      });
-      setJobs((prev) =>
-        prev.map((item) =>
-          item.id === jobId
+  const handleSaveToKanban = useCallback(
+    async (jobId: string) => {
+      setBusyJobId(jobId);
+      setFeedback(null);
+      try {
+        const result = await saveJobToApplication(jobId, selectedProfileId);
+        if (!isMountedRef.current) {
+          return;
+        }
+        setFeedback({
+          kind: "success",
+          text: result.already_existed
+            ? "Esta vaga já estava vinculada à coluna Salvas do Kanban."
+            : "Vaga adicionada à coluna Salvas do Painel Kanban.",
+        });
+        setJobs((prev) =>
+          prev.map((item) =>
+            item.id === jobId
+              ? {
+                  ...item,
+                  is_saved_application: true,
+                  application_id: result.application_id,
+                }
+              : item,
+          ),
+        );
+        setActiveDetailJob((prev) =>
+          prev && prev.id === jobId
             ? {
-                ...item,
+                ...prev,
                 is_saved_application: true,
                 application_id: result.application_id,
               }
-            : item,
-        ),
-      );
-      setActiveDetailJob((prev) =>
-        prev && prev.id === jobId
-          ? {
-              ...prev,
-              is_saved_application: true,
-              application_id: result.application_id,
-            }
-          : prev,
-      );
-    } catch (err: unknown) {
-      if (isMountedRef.current) {
-        setFeedback({
-          kind: "error",
-          text: err instanceof Error ? err.message : "Erro ao salvar vaga no Kanban.",
-        });
+            : prev,
+        );
+      } catch (err: unknown) {
+        if (isMountedRef.current) {
+          setFeedback({
+            kind: "error",
+            text: err instanceof Error ? err.message : "Erro ao salvar vaga no Kanban.",
+          });
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setBusyJobId(null);
+        }
       }
-    } finally {
-      if (isMountedRef.current) {
-        setBusyJobId(null);
-      }
-    }
-  }, []);
+    },
+    [selectedProfileId],
+  );
 
   const handleToggleHidden = useCallback(
     async (job: JobPostingRead) => {
@@ -348,7 +356,7 @@ export function RadarPage({ onOpenStudio }: RadarPageProps = {}) {
             </span>
             {evaluatedProfileName && (
               <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                Trilha: {evaluatedProfileName}
+                Perfil: {evaluatedProfileName}
               </span>
             )}
           </div>

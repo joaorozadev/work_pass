@@ -47,6 +47,9 @@ class TailoredResume(Base):
     tailored_content: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    initial_tailored_content: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
     recruiter_pitch: Mapped[str | None] = mapped_column(Text, nullable=True)
     why_company_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     pdf_path: Mapped[str | None] = mapped_column(String(500), nullable=True)

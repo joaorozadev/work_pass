@@ -3,7 +3,7 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -287,3 +287,19 @@ class MasterProfileImportPreview(BaseModel):
     raw_text_preview: str
     warnings: list[str] = Field(default_factory=list)
     detected_sections: list[str] = Field(default_factory=list)
+
+
+class MasterProfileBackupBundle(BaseModel):
+    """Pacote JSON versionado para exportacao e restauracao local de Perfis Mestres."""
+
+    schema_version: Literal[1] = 1
+    exported_at: datetime
+    profiles: list[MasterProfileCreate] = Field(default_factory=list)
+
+
+class MasterProfileImportJsonResult(BaseModel):
+    """Resultado da importacao de backup JSON de Perfis Mestres."""
+
+    imported_count: int = Field(ge=0)
+    profiles: list[MasterProfileRead] = Field(default_factory=list)
+    renamed_profiles: list[str] = Field(default_factory=list)

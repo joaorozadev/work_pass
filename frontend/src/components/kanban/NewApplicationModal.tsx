@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { createManualApplication } from "../../services/applications";
 import type {
@@ -6,6 +6,7 @@ import type {
   ApplicationDetailRead,
   ApplicationStatus,
 } from "../../types/application";
+import type { MasterProfileRead } from "../../types/masterProfile";
 import {
   APPLICATION_STATUS_LABELS,
   ORDERED_APPLICATION_STATUSES,
@@ -15,12 +16,16 @@ import { useEscapeKey } from "../../utils/useEscapeKey";
 
 interface NewApplicationModalProps {
   isOpen: boolean;
+  profiles?: MasterProfileRead[];
+  defaultProfileId?: string | null;
   onClose: () => void;
   onCreated: (created: ApplicationDetailRead) => void;
 }
 
 export function NewApplicationModal({
   isOpen,
+  profiles = [],
+  defaultProfileId = null,
   onClose,
   onCreated,
 }: NewApplicationModalProps) {
@@ -29,10 +34,18 @@ export function NewApplicationModal({
   const [platform, setPlatform] = useState("LinkedIn");
   const [jobUrl, setJobUrl] = useState("");
   const [status, setStatus] = useState<ApplicationStatus>("APPLIED");
+  const [masterProfileId, setMasterProfileId] = useState<string>(defaultProfileId ?? "");
   const [nextActionLocal, setNextActionLocal] = useState("");
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMasterProfileId(defaultProfileId ?? "");
+      setError(null);
+    }
+  }, [isOpen, defaultProfileId]);
 
   useEscapeKey(isOpen && !isSubmitting, onClose);
 
@@ -55,6 +68,7 @@ export function NewApplicationModal({
       platform: platform.trim() || "Direto",
       job_url: jobUrl.trim() || null,
       status,
+      master_profile_id: masterProfileId || null,
       next_action_date: nextActionLocal ? fromDateTimeLocalBRT(nextActionLocal) : null,
       notes: notes.trim() || null,
     };
@@ -130,10 +144,30 @@ export function NewApplicationModal({
                 required
                 value={roleTitle}
                 onChange={(e) => setRoleTitle(e.target.value)}
-                placeholder="Ex.: Engenheiro de Dados Pleno"
+                placeholder="Ex.: Analista Administrativo ou Desenvolvedor"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
               />
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="new-app-profile" className="mb-1 block text-xs font-medium text-slate-700">
+              Perfil / Candidato vinculado (opcional)
+            </label>
+            <select
+              id="new-app-profile"
+              value={masterProfileId}
+              onChange={(e) => setMasterProfileId(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-slate-500 focus:outline-none"
+            >
+              <option value="">Sem perfil vinculado</option>
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.profile_name}
+                  {profile.is_default ? " (Padrão)" : ""}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

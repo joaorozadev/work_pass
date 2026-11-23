@@ -3,15 +3,18 @@ import { useSortable } from "@dnd-kit/sortable";
 import {
   Building2,
   CalendarClock,
+  Clock,
   Download,
   GripVertical,
   Mail,
   Target,
+  UserCheck,
 } from "lucide-react";
 import { getTailoredDownloadUrl } from "../../services/tailor";
 import type { ApplicationCardRead } from "../../types/application";
 import { getColumnForStatus, getStatusLabel } from "../../utils/applicationStatus";
 import { formatDateBRT } from "../../utils/date";
+import { getDeadlineUrgency, getStalledDays } from "./KanbanKpiBar";
 
 interface KanbanCardProps {
   card: ApplicationCardRead;
@@ -50,6 +53,22 @@ export const KanbanCard = memo(function KanbanCard({
   };
 
   const displayScore = card.latest_ats_score_after ?? card.job_ats_score;
+  const deadlineUrgency = getDeadlineUrgency(card.next_action_date, card.status);
+  const stalledDays = getStalledDays(card.last_status_change_at, card.status);
+
+  const deadlineClasses =
+    deadlineUrgency === "overdue"
+      ? "rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-medium text-rose-800"
+      : deadlineUrgency === "soon"
+        ? "rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800"
+        : "text-[10px] text-slate-600";
+
+  const deadlinePrefix =
+    deadlineUrgency === "overdue"
+      ? "Prazo vencido:"
+      : deadlineUrgency === "soon"
+        ? "Prazo em breve:"
+        : "Prazo:";
 
   return (
     <div
@@ -90,6 +109,15 @@ export const KanbanCard = memo(function KanbanCard({
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        {card.master_profile_name && (
+          <span
+            title={`Perfil vinculado: ${card.master_profile_name}`}
+            className="inline-flex max-w-full items-center gap-1 rounded border border-indigo-200 bg-indigo-50/70 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800"
+          >
+            <UserCheck className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">{card.master_profile_name}</span>
+          </span>
+        )}
         {card.platform && (
           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
             {card.platform}
@@ -100,7 +128,7 @@ export const KanbanCard = memo(function KanbanCard({
             {getStatusLabel(card.status)}
           </span>
         )}
-        {displayScore !== null && (
+        {displayScore !== null && displayScore !== undefined && (
           <span className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 tabular-nums">
             <Target className="h-2.5 w-2.5" />
             <span>{displayScore}%</span>
@@ -112,12 +140,23 @@ export const KanbanCard = memo(function KanbanCard({
             <span>{card.email_events_count}</span>
           </span>
         )}
+        {stalledDays !== null && (
+          <span
+            title="Sem movimentação de etapa há mais de 7 dias"
+            className="inline-flex items-center gap-0.5 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 tabular-nums"
+          >
+            <Clock className="h-2.5 w-2.5 shrink-0 text-slate-500" />
+            <span>Parado há {stalledDays}d</span>
+          </span>
+        )}
       </div>
 
       {card.next_action_date && (
-        <p className="mt-2 flex items-center gap-1 text-[10px] text-amber-800">
+        <p className={`mt-2 flex items-center gap-1 ${deadlineClasses}`}>
           <CalendarClock className="h-3 w-3 shrink-0" />
-          <span>Prazo: {formatDateBRT(card.next_action_date)}</span>
+          <span>
+            {deadlinePrefix} {formatDateBRT(card.next_action_date)}
+          </span>
         </p>
       )}
 

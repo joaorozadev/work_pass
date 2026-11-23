@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,8 @@ from app.schemas.tailored_resume import (
     TailoredResumeRead,
     TailoredResumeUpdate,
     TailorGenerateRequest,
+    TailorOptimizeAtsRequest,
+    TailorPromoteSkillRequest,
 )
 from app.services import tailor_service
 from app.services.llm_router import get_llm_providers_status
@@ -104,6 +106,48 @@ async def update_tailored_resume(
 ) -> TailoredResumeRead:
     """Atualiza resumo, bullets, pitch e resposta 'por que essa empresa' com recalculo ATS."""
     return await tailor_service.update_tailored_resume(session, resume_id, payload)
+
+
+@router.post(
+    "/{resume_id}/optimize-ats",
+    response_model=TailoredResumeRead,
+    summary="Otimiza os 4 pilares do Score ATS mantendo 100% de fidelidade ao Perfil Mestre",
+)
+async def optimize_tailored_resume_ats(
+    resume_id: uuid.UUID,
+    session: DbSession,
+    payload: Annotated[TailorOptimizeAtsRequest | None, Body()] = None,
+) -> TailoredResumeRead:
+    """Analisa os 4 pilares ATS atuais e reotimiza o curriculo com grounding estrito."""
+    effective_payload = payload or TailorOptimizeAtsRequest()
+    return await tailor_service.optimize_tailored_resume_ats(session, resume_id, effective_payload)
+
+
+@router.post(
+    "/{resume_id}/promote-skill",
+    response_model=TailoredResumeRead,
+    summary="Promove competencia real confirmada para o curriculo adaptado e Perfil Mestre",
+)
+async def promote_skill_to_tailored_resume(
+    resume_id: uuid.UUID,
+    payload: TailorPromoteSkillRequest,
+    session: DbSession,
+) -> TailoredResumeRead:
+    """Adiciona competencia mediante confirmacao humana explicita e recalcula Score ATS."""
+    return await tailor_service.promote_skill_to_tailored_resume(session, resume_id, payload)
+
+
+@router.post(
+    "/{resume_id}/restore-ai-version",
+    response_model=TailoredResumeRead,
+    summary="Restaura a versao original gerada pela IA para este curriculo",
+)
+async def restore_ai_version(
+    resume_id: uuid.UUID,
+    session: DbSession,
+) -> TailoredResumeRead:
+    """Restaura o snapshot inicial da IA, recalcula Score ATS e re-exporta PDF/DOCX."""
+    return await tailor_service.restore_ai_version(session, resume_id)
 
 
 @router.get(
