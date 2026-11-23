@@ -7,6 +7,7 @@
 ## Sumário
 
 - [Visão Geral e Principais Módulos](#visão-geral-e-principais-módulos)
+- [Instalação Assistida pelo Antigravity (Prompt Pronto)](#instalação-assistida-pelo-antigravity-prompt-pronto)
 - [Pré-requisitos (Explicados do Zero)](#pré-requisitos-explicados-do-zero)
 - [Instalação Passo a Passo](#instalação-passo-a-passo)
 - [Como Abrir o WorkPass no Dia a Dia](#como-abrir-o-workpass-no-dia-a-dia)
@@ -60,6 +61,27 @@ O WorkPass foi pensado para funcionar diretamente no seu computador (sem assinat
 7. **Configurações Guiadas e Ajuda em Todas as Telas**
    - Painel visual para cadastrar chaves gratuitas de IA, configurar e-mail IMAP e definir termos padrão de busca — sem precisar editar arquivos de código na mão.
    - Botão **"Como usar"** disponível no topo de todas as telas com instruções rápidas.
+
+---
+
+## Instalação Assistida pelo Antigravity (Prompt Pronto)
+
+Se você abriu este repositório no **Google Antigravity** e quer que o próprio agente faça a verificação do ambiente, suba o banco no Docker, instale as dependências e deixe o WorkPass pronto para usar no seu navegador, basta copiar e enviar o prompt abaixo no chat após clonar e abrir a pasta `work_pass`:
+
+```text
+Leia os arquivos README.md, AGENTS.md e PROJECT_ARCHITECTURE.md deste repositório e me ajude a colocar o WorkPass para rodar localmente passo a passo (sem alterar dados já existentes e sem expor nenhum arquivo .env).
+
+1. Verifique o que já está instalado e ativo na minha máquina (git, docker, docker compose, docker ps / engine rodando, python 3.12+, uv, node 20+ e npm).
+2. Se faltar algum pré-requisito (especialmente Docker Desktop ou WSL2 no Windows) ou se o Docker estiver fechado, me oriente de forma simples o que instalar ou abrir antes de continuar.
+3. Com o Docker ativo, execute o setup seguro:
+   - Crie o arquivo .env a partir de .env.example apenas se o .env ainda não existir;
+   - Suba o PostgreSQL com "docker compose up -d" e confirme que workpass_postgres está healthy na porta 5435;
+   - Instale as dependências do backend ("cd backend && uv sync") e aplique as migrações ("uv run alembic upgrade head");
+   - Instale as dependências do frontend ("cd frontend && npm install").
+4. Inicie o backend (uv run uvicorn app.main:app --reload) e o frontend (npm run dev), confirme se http://127.0.0.1:8000/health está respondendo e me envie o link http://localhost:5173 com um resumo curto de como cadastrar os Perfis (vou usar para mais de uma pessoa/área) e as chaves gratuitas na tela Configurações.
+```
+
+> **Quando houver atualizações no repositório no futuro:** você pode pedir ao Antigravity: *"Atualize este repositório com `git pull`, sincronize dependências (`uv sync` e `npm install`), rode `uv run alembic upgrade head` no backend sem apagar meus dados locais e reinicie o WorkPass."*
 
 ---
 
