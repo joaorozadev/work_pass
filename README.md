@@ -78,7 +78,7 @@ Leia os arquivos README.md, AGENTS.md e PROJECT_ARCHITECTURE.md deste repositór
    - Suba o PostgreSQL com "docker compose up -d" e confirme que workpass_postgres está healthy na porta 5435;
    - Instale as dependências do backend ("cd backend && uv sync") e aplique as migrações ("uv run alembic upgrade head");
    - Instale as dependências do frontend ("cd frontend && npm install").
-4. Inicie o backend (uv run uvicorn app.main:app --reload) e o frontend (npm run dev), confirme se http://127.0.0.1:8000/health está respondendo e me envie o link http://localhost:5173 com um resumo curto de como cadastrar os Perfis (vou usar para mais de uma pessoa/área) e as chaves gratuitas na tela Configurações.
+4. Inicie o WorkPass (preferencialmente usando `.\start.ps1` no Windows ou `./start.sh` no Linux/macOS, ou iniciando backend e frontend manualmente), confirme se http://127.0.0.1:8000/health está respondendo e me envie o link http://localhost:5173 com um resumo curto de como cadastrar os Perfis (vou usar para mais de uma pessoa/área) e as chaves gratuitas na tela Configurações.
 ```
 
 > **Quando houver atualizações no repositório no futuro:** você pode pedir ao Antigravity: *"Atualize este repositório com `git pull`, sincronize dependências (`uv sync` e `npm install`), rode `uv run alembic upgrade head` no backend sem apagar meus dados locais e reinicie o WorkPass."*
@@ -189,6 +189,29 @@ npm -v
 
 > **Dica:** Antes de começar, certifique-se de que o **Docker Desktop está aberto e com status verde**.
 
+### Opção A — Modo Automático em 1 Clique / 1 Comando (Recomendado)
+
+Depois de baixar o projeto (`git clone https://github.com/joaorozadev/work_pass.git`), você **não precisa abrir dois terminais**: o inicializador verifica o Docker, cria o `.env` automaticamente (se ainda não existir), sobe o PostgreSQL, instala dependências na primeira execução, aplica as migrações, sobe Backend + Frontend na mesma janela e abre `http://localhost:5173` no navegador.
+
+- **Windows (duplo clique):** abra a pasta `work_pass` no Explorador de Arquivos e dê duplo clique em **`iniciar_workpass.bat`**.
+- **Windows (PowerShell):**
+  ```powershell
+  .\start.ps1
+  ```
+- **Linux / macOS (Terminal):**
+  ```bash
+  chmod +x start.sh
+  ./start.sh
+  ```
+
+*(Para encerrar tudo, basta pressionar `Ctrl + C` na janela aberta. Opcionalmente, passe `-NoBrowser` no PowerShell ou `--no-browser` no Linux/macOS para não abrir o navegador automaticamente.)*
+
+---
+
+### Opção B — Modo Manual (2 Terminais)
+
+Se preferir controlar cada serviço separadamente (ideal para desenvolvimento/debug):
+
 ### Passo 1 — Baixar o projeto e entrar na pasta
 
 ```bash
@@ -276,7 +299,17 @@ Agora abra o seu navegador e acesse:
 
 ## Como Abrir o WorkPass no Dia a Dia
 
-Depois que você já instalou tudo pela primeira vez, não precisa mais rodar `uv sync`, `npm install` nem `alembic upgrade head`. Sempre que reiniciar o computador e quiser usar o sistema:
+Depois da primeira configuração, sempre que ligar o computador e quiser abrir o sistema:
+
+### Pelo Inicializador Unificado (1 Terminal / Duplo Clique)
+
+1. Abra o **Docker Desktop** e aguarde o motor ficar ativo (indicador verde).
+2. No **Windows**, dê duplo clique em **`iniciar_workpass.bat`** (ou rode `.\start.ps1` no PowerShell). No **Linux/macOS**, rode `./start.sh`.
+3. O sistema sobe banco, API e interface em uma única janela e abre **`http://localhost:5173`** automaticamente.
+
+*(Para encerrar, pressione `Ctrl + C` nessa janela.)*
+
+### Ou pelo Modo Manual (2 Terminais)
 
 1. Abra o **Docker Desktop** e aguarde o motor ficar ativo (o container `workpass_postgres` já sobe automaticamente, ou você pode garantir com `docker compose up -d` na raiz).
 2. No **Terminal 1**, entre em `backend` e rode:
