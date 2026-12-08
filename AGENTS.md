@@ -1,14 +1,14 @@
 # Diretrizes e Protocolos Mandatórios para Agentes de IA — WorkPass
 
 > **LEITURA OBRIGATÓRIA ANTES DE INICIAR QUALQUER TAREFA**  
-> Todo agente de IA que iniciar uma sessão no repositório **WorkPass** deve consultar e cumprir estritamente este documento, o [PROJECT_ARCHITECTURE.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/PROJECT_ARCHITECTURE.md) e o [roadmap.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/roadmap.md).
+> Todo agente de IA que iniciar uma sessão no repositório **WorkPass** deve consultar e cumprir estritamente este documento, o [PROJECT_ARCHITECTURE.md](./PROJECT_ARCHITECTURE.md) e o [roadmap.md](./roadmap.md).
 
 ---
 
 ## 1. Documentos Obrigatórios
 
-1. **[PROJECT_ARCHITECTURE.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/PROJECT_ARCHITECTURE.md)**: Arquitetura técnica, decisões de stack custo-zero, modelagem do PostgreSQL 16 e fluxos dos motores (Coletor BR, ATS Determinístico, LLM Router, IMAP Read-Only).
-2. **[roadmap.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/roadmap.md)**: Fases de implementação e checklist de entregas.
+1. **[PROJECT_ARCHITECTURE.md](./PROJECT_ARCHITECTURE.md)**: Arquitetura técnica, decisões de stack custo-zero, modelagem do PostgreSQL 16 e fluxos dos motores (Coletor BR, ATS Determinístico, LLM Router, IMAP Read-Only).
+2. **[roadmap.md](./roadmap.md)**: Fases de implementação e checklist de entregas.
 
 ---
 

@@ -95,7 +95,7 @@ export function ResumeImportModal({
               type="text"
               value={profileName}
               onChange={(e) => setProfileName(e.target.value)}
-              placeholder="Ex.: João - Desenvolvedor ou Maria - Financeiro"
+              placeholder="Ex.: Ana - Desenvolvedor ou Carlos - Financeiro"
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>

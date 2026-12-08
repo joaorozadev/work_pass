@@ -15,6 +15,7 @@
 - [Privacidade, Segurança e Testes Isolados](#privacidade-segurança-e-testes-isolados)
 - [Solução de Problemas Comuns (FAQ)](#solução-de-problemas-comuns-faq)
 - [Documentação Técnica](#documentação-técnica)
+- [Contribuição e Licença](#contribuição-e-licença)
 
 ---
 
@@ -384,7 +385,7 @@ O WorkPass suporta múltiplos **Perfis Mestres** independentes no mesmo banco lo
 
 1. **Crie um perfil para cada pessoa (ou para cada área):**
    - Na aba **Perfis**, clique em **Novo Perfil** (ou **Importar Currículo PDF/DOCX**).
-   - Dê nomes claros, como `"João - Desenvolvedor"` e `"Maria - Administrativo"`.
+   - Dê nomes claros, como `"Ana - Desenvolvedor"` e `"Carlos - Administrativo"`.
    - Use o botão de estrela para escolher qual perfil fica pré-selecionado por padrão.
 2. **Compare vagas pelo perfil certo no Radar:**
    - No **Radar de Vagas**, use o seletor de perfil no topo para recalcular/visualizar o **Score ATS** daquela pessoa.
@@ -404,6 +405,8 @@ O WorkPass suporta múltiplos **Perfis Mestres** independentes no mesmo banco lo
 - **Tudo fica na sua máquina:** vagas, perfis, candidaturas e currículos gerados (`./data/resumes`) são armazenados localmente. O arquivo `.env` e a pasta `data/` estão listados no `.gitignore` para nunca vazarem para o GitHub.
 - **Garantia Anti-Alucinação:** no **Estúdio de Currículo** e no **Preparador de Entrevistas**, seu Perfil Mestre é tratado como a única fonte da verdade. O sistema bloqueia métricas inventadas e separa as competências ausentes (*lacunas*) para que você decida conscientemente se possui ou não experiência real antes de incluí-las.
 - **E-mail estritamente somente leitura:** o sincronizador IMAP abre a caixa com `imap.select("INBOX", readonly=True)`. Ele **não consegue** marcar e-mails como lidos, responder, mover ou apagar mensagens. Além disso, um pré-filtro local em Python descarta e-mails pessoais, bancários ou promocionais antes mesmo de qualquer envio à IA.
+- **Uso estritamente local (`localhost`):** as credenciais padrão de desenvolvimento do banco (`workpass:workpass`) e a ausência de camada de login foram pensadas exclusivamente para execução local em `127.0.0.1`. **Não exponha** as portas `8000` (API) ou `5435` (PostgreSQL) diretamente para redes públicas ou internet sem trocar credenciais e adicionar autenticação/proxy reverso. Consulte também [SECURITY.md](SECURITY.md).
+- **Aviso sobre coleta em portais de vagas:** o Radar de Vagas destina-se a uso pessoal e educacional em baixa frequência a partir da sua própria máquina. Cada usuário é responsável por respeitar os Termos de Uso e os limites de requisições dos portais consultados (Gupy, LinkedIn, Indeed, Glassdoor, InHire, Programathor e Vagas.com).
 
 ### Rodando os testes automatizados com segurança
 
@@ -467,3 +470,11 @@ Para detalhes profundos de engenharia, modelagem do banco PostgreSQL 16, contrat
 - [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) — Arquitetura técnica, diagrama de fluxo, schema PostgreSQL e especificações dos motores.
 - [roadmap.md](roadmap.md) — Plano incremental de implementação e entregas.
 - [AGENTS.md](AGENTS.md) — Diretrizes e regras obrigatórias de integridade, privacidade e banco de dados.
+
+---
+
+## Contribuição e Licença
+
+- **Contribuições:** melhorias, correções e sugestões são bem-vindas! Veja o guia em [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Segurança:** para reportar vulnerabilidades com responsabilidade, consulte [SECURITY.md](SECURITY.md).
+- **Licença:** distribuído sob a licença **MIT**. Consulte [LICENSE](LICENSE) para mais detalhes.

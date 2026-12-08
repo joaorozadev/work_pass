@@ -56,7 +56,7 @@ export const HELP_CONTENT_BY_SECTION: Record<HelpSectionId, SectionHelpContent> 
       "Use Exportar Backup (JSON) e Importar Backup (JSON) para guardar uma cópia de segurança dos perfis no seu computador.",
     ],
     duoTip:
-      "Dê nomes claros aos perfis, como 'João - Desenvolvedor' e 'Maria - Financeiro', e marque o mais usado como perfil padrão para agilizar a análise no Radar.",
+      "Dê nomes claros aos perfis, como 'Ana - Desenvolvedor' e 'Carlos - Financeiro', e marque o mais usado como perfil padrão para agilizar a análise no Radar.",
     privacyNote:
       "A extração de arquivos PDF e DOCX acontece localmente na sua máquina, sem envio para a nuvem. Nenhuma empresa, cargo ou habilidade fora do seu perfil é inventada na adaptação.",
   },

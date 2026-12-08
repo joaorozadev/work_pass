@@ -103,7 +103,7 @@ Todas as tabelas utilizam `UUID` como chave primária e timestamps com timezone 
 ### 4.1. `master_profiles`
 Armazena os currículos mestres canônicos do usuário (fonte única da verdade para evitar alucinações, suportando múltiplos perfis por área profissional ou por pessoa no mesmo ambiente).
 - `id`: `UUID` (PK)
-- `profile_name`: `String(120)` (`UNIQUE`, indexado — ex.: `"João - Desenvolvedor"`, `"Maria - Financeiro"`)
+- `profile_name`: `String(120)` (`UNIQUE`, indexado — ex.: `"Ana - Desenvolvedor"`, `"Carlos - Financeiro"`)
 - `target_role`: `String(160) | None` — cargo alvo principal deste perfil
 - `is_default`: `Boolean` (default `False`, índice único parcial `uq_master_profiles_single_default` garantindo no máximo um perfil padrão ativo)
 - `full_name`: `String(200)`

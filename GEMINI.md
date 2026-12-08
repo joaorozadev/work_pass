@@ -4,9 +4,9 @@
 > Siga integralmente as instruções abaixo e consulte os documentos oficiais antes de codificar.
 
 ## 1. Documentos Canônicos (Leitura Obrigatória)
-1. **[PROJECT_ARCHITECTURE.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/PROJECT_ARCHITECTURE.md)**: Arquitetura completa, stack custo zero, modelagem PostgreSQL 16 e fluxos dos motores.
-2. **[AGENTS.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/AGENTS.md)**: Protocolos mandatórios, regras de banco de dados, anti-alucinação, privacidade IMAP e UI.
-3. **[roadmap.md](file:///C:/Users/João/OneDrive/%C3%81rea%20de%20Trabalho/work_pass/roadmap.md)**: Fases de construção e escopo de cada entrega.
+1. **[PROJECT_ARCHITECTURE.md](./PROJECT_ARCHITECTURE.md)**: Arquitetura completa, stack custo zero, modelagem PostgreSQL 16 e fluxos dos motores.
+2. **[AGENTS.md](./AGENTS.md)**: Protocolos mandatórios, regras de banco de dados, anti-alucinação, privacidade IMAP e UI.
+3. **[roadmap.md](./roadmap.md)**: Fases de construção e escopo de cada entrega.
 
 ## 2. Invariantes Essenciais
 - **Local-First & Custo Zero (R$ 0):** Nenhuma dependência paga ou serviço cloud obrigatório.

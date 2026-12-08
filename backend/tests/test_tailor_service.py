@@ -28,6 +28,8 @@ async def test_tailor_blocks_hallucinated_companies_skills_and_metrics(
 ) -> None:
     reset_llm_telemetry()
     monkeypatch.setattr(settings, "gemini_api_key", "fake-gemini-key")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-4-hydrogen")
+    monkeypatch.setattr(settings, "llm_priority_order", "provider_first")
     monkeypatch.setattr(settings, "resumes_output_dir", str(tmp_path))
 
     profile = MasterProfile(
@@ -152,7 +154,7 @@ async def test_tailor_blocks_hallucinated_companies_skills_and_metrics(
         llm_transport=httpx.MockTransport(handler),
     )
 
-    assert result.llm_provider_used == "gemini-3.6-flash"
+    assert result.llm_provider_used == "gemini-4-hydrogen"
     assert result.application_id is not None
     assert len(result.tailored_content.experiences) == 1
 

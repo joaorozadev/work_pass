@@ -559,7 +559,7 @@ export function MasterProfilePage() {
                   type="text"
                   value={formState.profile_name}
                   onChange={(e) => updateForm({ profile_name: e.target.value })}
-                  placeholder="Ex.: João - Desenvolvedor ou Maria - Financeiro"
+                  placeholder="Ex.: Ana - Desenvolvedor ou Carlos - Financeiro"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
